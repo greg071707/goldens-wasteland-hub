@@ -229,17 +229,19 @@
     const percent = done === total ? 100 : Math.min(99, Math.round((done + doing / 2) / total * 100));
     return { done, doing, total, percent };
   }
-  function publicSeason(season) {
+  function publicSeason(season, seasonNo = CURRENT_SEASON) {
     const sections = [];
     for (const section of season.sections) {
-      if (sectionSeason(section) !== CURRENT_SEASON) continue;
+      if (sectionSeason(section) !== seasonNo) continue;
       const items = section.items.filter((item) => item.public).map((item) => ({ id: item.id, text: item.text, status: item.status, publicNote: item.publicNote }));
       if (items.length) sections.push({ id: section.id, title: section.title, items });
     }
+    const current = seasonNo === CURRENT_SEASON;
     return {
-      title: season.title,
-      intro: season.intro,
-      launchAt: season.launchAt,
+      title: current ? season.title : `Season ${seasonNo}`,
+      intro: current ? season.intro : `What got built in Season ${seasonNo}.`,
+      launchAt: current ? season.launchAt : null,
+      past: !current,
       sections,
       progress: seasonProgress(sections.flatMap((s) => s.items))
     };
@@ -373,13 +375,16 @@
     );
   }
   function renderSeasonPublic(pub, nowMs) {
-    const count = h("div", { class: "card count", attrs: { "data-launch": pub.launchAt || "", "data-title": pub.title } });
-    fillCountdown(count, nowMs);
+    let count = null;
+    if (!pub.past) {
+      count = h("div", { class: "card count", attrs: { "data-launch": pub.launchAt || "", "data-title": pub.title } });
+      fillCountdown(count, nowMs);
+    }
     const { done, doing, total, percent } = pub.progress;
     const progress = h(
       "div",
       { class: "card prog" },
-      h("span", { class: "big", text: `${percent}% ready` }),
+      h("span", { class: "big", text: pub.past ? `${done} done` : `${percent}% ready` }),
       meter(percent),
       h("span", { class: "muted", text: total ? `${done} of ${total} done, ${doing} in progress` : "Nothing on the list yet." })
     );
@@ -392,7 +397,7 @@
         h("h2", { text: pub.title }),
         pub.intro ? h("p", { class: "intro", text: pub.intro }) : null
       ),
-      h("div", { class: "s-stats" }, count, progress),
+      h("div", { class: "s-stats" }, ...[count, progress].filter(Boolean)),
       pub.sections.length ? h("div", { class: "secs" }, pub.sections.map(sectionCard)) : h("p", { class: "card empty", text: "Nothing to show yet. Check back soon." })
     );
   }
@@ -1146,6 +1151,11 @@
     render2();
     return {
       el,
+      showSeason(value) {
+        if (seasonView === value) return;
+        seasonView = value;
+        renderList();
+      },
       get dirty() {
         return dirty || saving;
       },
@@ -1494,7 +1504,7 @@
     };
   }
   var TOKEN_KEY = "gwHubToken";
-  var ROUTES = ["season", "suggestions", "donations", "keys"];
+  var ROUTES = ["season", "season3", "suggestions", "donations", "keys"];
   var SIGNED_OUT = "Your staff sign-in ended. Sign in again.";
   var SIGNIN_ERRORS = {
     state: "Sign-in took too long or started in another tab. Try again.",
@@ -1755,7 +1765,9 @@
         }
       }
       if (id !== state.renderId) return;
-      const staffViews = { season: state.editor.el, suggestions: state.desk.el, donations: state.donations.el, keys: state.keys.el };
+      if (route === "season3") state.editor.showSeason?.("3");
+      else if (route === "season") state.editor.showSeason?.("4");
+      const staffViews = { season: state.editor.el, season3: state.editor.el, suggestions: state.desk.el, donations: state.donations.el, keys: state.keys.el };
       view.replaceChildren(staffViews[route]);
       return;
     }
@@ -1766,6 +1778,9 @@
     if (id !== state.renderId) return;
     if (route === "donations") {
       view.replaceChildren(renderDonationsPublic(state.publicData?.donations, { offline: Boolean(state.publicError), onRetry: retryPublic }));
+    } else if (route === "season3") {
+      const past = state.publicData?.season3 || { title: "Season 3", intro: "", past: true, sections: [], progress: { done: 0, doing: 0, total: 0, percent: 0 } };
+      view.replaceChildren(state.publicError ? offlineSeason() : renderSeasonPublic(past, Date.now()));
     } else if (route === "season" || route === "keys") {
       view.replaceChildren(state.publicError ? offlineSeason() : renderSeasonPublic(state.publicData.season, Date.now()));
     } else {
