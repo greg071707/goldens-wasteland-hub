@@ -1596,7 +1596,7 @@
       else flash(SIGNIN_ERRORS.discord, "bad");
     } else if (hash.startsWith("signin-denied=")) {
       const id = safeDecode(hash.slice(14)).replace(/\D/g, "") || "unknown";
-      flash(`That Discord account isn't on the staff list (ID ${id}). If it's yours, add ${id} to ADMIN_IDS in the gw-hub Worker settings.`, "warn");
+      flash(`That Discord account isn't on the staff list (ID ${id}). If it's yours, add ${id} or the account's Discord username to ADMIN_IDS in the gw-hub Worker settings.`, "warn");
     } else if (hash.startsWith("signin-error=")) {
       flash(SIGNIN_ERRORS[hash.slice(13)] || "Sign-in didn't work. Try again.", "bad");
     } else if (state.api.localSignIn && hash === state.api.localSignIn) {
