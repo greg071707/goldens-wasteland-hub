@@ -200,6 +200,23 @@ body.is-staff .tabs a.staff-only{display:flex!important}
 @media(max-width:700px){.key-form,.dump-new .key-form,.don-row{grid-template-columns:minmax(0,1fr)}}
 .dump .sg-top b,.key-row .sg-top b{font-size:17px;color:var(--ink)}
 .don-row>.row{margin-top:10px}
+.poll-list{display:grid;gap:16px;max-width:760px}
+.poll h3{margin-bottom:4px}
+.poll-note{margin:0 0 10px;white-space:pre-wrap}
+.poll-opts{list-style:none;margin:10px 0;padding:0;display:grid;gap:8px}
+.poll-opt{position:relative;display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:500 16px Saira,system-ui,sans-serif;text-align:left;overflow:hidden}
+button.poll-opt{cursor:pointer}
+button.poll-opt:hover{border-color:var(--sienna)}
+.poll-opt.mine{border-color:var(--ok);border-width:2px}
+.poll-opt.lead .poll-lbl{font-weight:700}
+.poll-fill{position:absolute;inset:0 auto 0 0;background:var(--panel2);z-index:0;transition:width .3s}
+.poll-opt>*:not(.poll-fill){position:relative;z-index:1}
+.poll-lbl{flex:1;min-width:0;overflow-wrap:anywhere}
+.poll-n{font:600 15px "Saira Condensed",Saira,sans-serif;color:var(--mute);white-space:nowrap}
+.poll.closed{opacity:.9}
+.poll-new textarea{font:16px Saira,system-ui,sans-serif}
+.poll-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:10px}
+@media(max-width:700px){.poll-form{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -232,7 +249,7 @@ body.is-staff .tabs a.staff-only{display:flex!important}
 <div class="hero-text"><h1>Golden's Wasteland</h1><p>Season 4 is on the way. See what's being built and send your ideas.</p></div>
 </header>
 <nav class="tabs" aria-label="Sections">
-<a href="#season" data-route="season">Season 4</a><a href="#season3" data-route="season3">Season 3</a><a href="#suggestions" data-route="suggestions">Suggestions</a><a href="#donate" data-route="donate">Donate</a><a class="staff-only" href="#keys" data-route="keys">Keys</a><a class="staff-only" href="#dumps" data-route="dumps">Dump box</a><a id="lnk-trade" href="https://greg071707.github.io/goldens-wasteland-component-trade/"><span class="l">Component Trade ↗</span><span class="s">Trade ↗</span></a><a id="lnk-opt" href="https://greg071707.github.io/goldens-blueprint-optimizer/"><span class="l">Blueprint Optimizer ↗</span><span class="s">Optimizer ↗</span></a>
+<a href="#season" data-route="season">Season 4</a><a href="#season3" data-route="season3">Season 3</a><a href="#suggestions" data-route="suggestions">Suggestions</a><a href="#votes" data-route="votes">Votes</a><a href="#donate" data-route="donate">Donate</a><a class="staff-only" href="#keys" data-route="keys">Keys</a><a class="staff-only" href="#dumps" data-route="dumps">Dump box</a><a id="lnk-trade" href="https://greg071707.github.io/goldens-wasteland-component-trade/"><span class="l">Component Trade ↗</span><span class="s">Trade ↗</span></a><a id="lnk-opt" href="https://greg071707.github.io/goldens-blueprint-optimizer/"><span class="l">Blueprint Optimizer ↗</span><span class="s">Optimizer ↗</span></a>
 </nav>
 <div class="staffbar" id="staffbar" hidden></div>
 <div class="flashes" id="flash" aria-live="polite"></div>

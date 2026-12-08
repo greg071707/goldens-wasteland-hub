@@ -49,6 +49,12 @@
       getDump: (id) => call("GET", `/api/admin/dumps/${sid(id)}`, void 0, true),
       postDump: (dump) => call("POST", "/api/admin/dumps", dump, true),
       deleteDump: (id) => call("DELETE", `/api/admin/dumps/${sid(id)}`, void 0, true),
+      listPolls: () => call("GET", "/api/polls"),
+      vote: (id, option) => call("POST", `/api/polls/${sid(id)}/vote`, { option }),
+      adminPolls: () => call("GET", "/api/admin/polls", void 0, true),
+      createPoll: (poll) => call("POST", "/api/admin/polls", poll, true),
+      updatePoll: (id, patch) => call("PATCH", `/api/admin/polls/${sid(id)}`, patch, true),
+      deletePoll: (id) => call("DELETE", `/api/admin/polls/${sid(id)}`, void 0, true),
       apiUrl: base,
       loginUrl: () => `${base}/auth/login`
     };
@@ -1706,8 +1712,163 @@
       }
     };
   }
+  var POLL_LIMITS = { questionMax: 200, noteMax: 600, optionsMax: 10, optionMax: 100 };
+  var pollWhen = new Intl.DateTimeFormat(void 0, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  function pollMeta(poll) {
+    const votes = `${poll.total} ${poll.total === 1 ? "vote" : "votes"}`;
+    if (!poll.open) return `Closed · ${votes}`;
+    return poll.closesAt ? `Open until ${pollWhen.format(new Date(poll.closesAt))} · ${votes}` : `Open · ${votes}`;
+  }
+  function pollOptions(poll, onPick) {
+    const most = Math.max(0, ...poll.options.map((o) => o.votes));
+    return h("ul", { class: "poll-opts" }, poll.options.map((o, i) => {
+      const pct = poll.total ? Math.round(o.votes / poll.total * 100) : 0;
+      const fill = h("span", { class: "poll-fill" });
+      fill.style.width = `${pct}%`;
+      const mine = poll.mine === i;
+      const lead = !poll.open && poll.total && o.votes === most;
+      const inner = [fill, h("span", { class: "poll-lbl", text: o.label }), mine ? h("span", { class: "chip st-done", text: "Your vote" }) : null, h("span", { class: "poll-n", text: `${pct}% (${o.votes})` })];
+      const cls = `poll-opt${mine ? " mine" : ""}${lead ? " lead" : ""}`;
+      return h("li", {}, onPick && poll.open
+        ? h("button", { type: "button", class: cls, attrs: { "aria-pressed": mine ? "true" : "false" }, on: { click: () => onPick(i) } }, ...inner)
+        : h("div", { class: cls }, ...inner));
+    }));
+  }
+  function renderVotesPublic({ api, onMessage }) {
+    const el = h("section", { class: "votes" });
+    const list = h("ul", { class: "cards poll-list" });
+    let polls = null;
+    function card(poll) {
+      const li = h("li", { class: `card poll${poll.open ? "" : " closed"}` },
+        h("h3", { text: poll.question }),
+        poll.note ? h("p", { class: "poll-note", text: poll.note }) : null,
+        pollOptions(poll, async (i) => {
+          try {
+            const { poll: next } = await api.vote(poll.id, i);
+            polls = polls.map((p) => p.id === next.id ? next : p);
+            draw();
+          } catch (err) {
+            onMessage(err.message, "bad");
+          }
+        }),
+        h("p", { class: "muted small", text: `${pollMeta(poll)}${poll.open ? " · Tap an option to vote. You can change your vote until it closes." : ""}` })
+      );
+      return li;
+    }
+    function draw() {
+      clear(list);
+      if (polls === null) list.append(h("li", { class: "loading", text: "Loading votes…" }));
+      else if (!polls.length) list.append(h("li", { class: "card empty", text: "No votes right now. Check back soon." }));
+      else for (const p of polls) list.append(card(p));
+    }
+    el.append(
+      h("div", { class: "s-head" }, h("h2", { text: "Community votes" }), h("p", { class: "intro", text: "Have your say on what happens next on the server. One vote per person." })),
+      list
+    );
+    draw();
+    api.listPolls().then((r) => {
+      polls = r.polls;
+      draw();
+    }).catch(() => {
+      clear(list);
+      list.append(h("li", { class: "card empty bad", text: "Can't reach the votes right now. Try again in a minute." }));
+    });
+    return el;
+  }
+  function createPollsDesk({ api, onMessage, onAuthLost }) {
+    let polls = [];
+    const el = h("section", { class: "desk polls" });
+    const list = h("ul", { class: "cards poll-list" });
+    const fail5 = (err) => {
+      if (err.status === 401 || err.status === 403) onAuthLost(err);
+      else onMessage(err.message, "bad");
+    };
+    const question = h("input", { id: "poll-q", maxLength: POLL_LIMITS.questionMax, placeholder: "e.g. Should Season 4 start on Friday or Saturday?", autocomplete: "off" });
+    const note = h("textarea", { id: "poll-note", rows: 2, maxLength: POLL_LIMITS.noteMax, placeholder: "Optional: details players should know" });
+    const options = h("textarea", { id: "poll-opts", rows: 4, placeholder: "Friday\nSaturday" });
+    const closes = h("input", { id: "poll-closes", type: "datetime-local" });
+    const post = h("button", { type: "button", class: "btn", text: "Post vote", on: { click: async () => {
+      post.disabled = true;
+      try {
+        const body = { question: question.value, note: note.value, options: options.value.split("\n") };
+        if (closes.value) body.closesAt = new Date(closes.value).getTime();
+        const { poll } = await api.createPoll(body);
+        polls = [poll, ...polls];
+        question.value = "";
+        note.value = "";
+        options.value = "";
+        closes.value = "";
+        onMessage(`Posted "${poll.question}". Players can vote now.`, "ok");
+        draw();
+      } catch (err) {
+        fail5(err);
+      } finally {
+        post.disabled = false;
+      }
+    } } });
+    function card(poll) {
+      const toggle = h("button", { type: "button", class: "btn alt", text: poll.status === "open" ? "Close vote" : "Reopen", on: { click: async () => {
+        try {
+          const patch = poll.status === "open" ? { status: "closed" } : { status: "open", closesAt: poll.closesAt && poll.closesAt <= Date.now() ? null : poll.closesAt };
+          const { poll: next } = await api.updatePoll(poll.id, patch);
+          polls = polls.map((p) => p.id === next.id ? next : p);
+          draw();
+        } catch (err) {
+          fail5(err);
+        }
+      } } });
+      const remove = twoStepButton("Delete", "Really delete?", async () => {
+        try {
+          await api.deletePoll(poll.id);
+          polls = polls.filter((p) => p.id !== poll.id);
+          draw();
+        } catch (err) {
+          fail5(err);
+        }
+      }, "btn ghost danger");
+      return h("li", { class: `card poll${poll.open ? "" : " closed"}` },
+        h("h3", { text: poll.question }),
+        poll.note ? h("p", { class: "poll-note", text: poll.note }) : null,
+        pollOptions(poll, null),
+        h("p", { class: "muted small", text: pollMeta(poll) }),
+        h("div", { class: "row" }, toggle, remove)
+      );
+    }
+    function draw() {
+      clear(list);
+      if (!polls.length) list.append(h("li", { class: "card empty", text: "No votes yet. Post one above." }));
+      for (const p of polls) list.append(card(p));
+    }
+    el.append(
+      h("div", { class: "desk-head" }, h("h2", { text: "Community votes" })),
+      h("p", { class: "muted", text: "Everyone can see this tab and vote; only staff can post, close or delete votes. One vote per person (per internet connection), and players can change their vote until it closes." }),
+      h("details", { class: "card dump-new poll-new", attrs: { open: "" } },
+        h("summary", { text: "Post a new vote" }),
+        h("div", { class: "poll-form" },
+          h("div", {}, h("label", { htmlFor: question.id, text: "Question" }), question),
+          h("div", {}, h("label", { htmlFor: options.id, text: "Options (one per line, 2 to 10)" }), options),
+          h("div", {}, h("label", { htmlFor: note.id, text: "Note (optional)" }), note),
+          h("div", {}, h("label", { htmlFor: closes.id, text: "Closes (optional, your time)" }), closes)
+        ),
+        h("div", { class: "row" }, post)
+      ),
+      list
+    );
+    draw();
+    return {
+      el,
+      async load() {
+        try {
+          polls = (await api.adminPolls()).polls;
+          draw();
+        } catch (err) {
+          fail5(err);
+        }
+      }
+    };
+  }
   var TOKEN_KEY = "gwHubToken";
-  var ROUTES = ["season", "season3", "suggestions", "donate", "keys", "dumps"];
+  var ROUTES = ["season", "season3", "suggestions", "votes", "donate", "keys", "dumps"];
   var STAFF_ROUTES = ["keys", "dumps"];
   var SIGNED_OUT = "Your staff sign-in ended. Sign in again.";
   var SIGNIN_ERRORS = {
@@ -1754,6 +1915,7 @@
     donations: null,
     keys: null,
     dumps: null,
+    polls: null,
     renderId: 0
   };
   var $ = (id) => document.getElementById(id);
@@ -1828,6 +1990,7 @@
     state.donations = null;
     state.keys = null;
     state.dumps = null;
+    state.polls = null;
     state.publicData = null;
   }
   function authLost() {
@@ -1872,6 +2035,7 @@
     state.donations = createDonationsEditor({ api: state.api, initial: data.donations, onMessage: flash, onAuthLost: authLost });
     state.keys = createKeysDesk({ api: state.api, onMessage: flash, onAuthLost: authLost });
     state.dumps = createDumpsDesk({ api: state.api, onMessage: flash, onAuthLost: authLost });
+    state.polls = createPollsDesk({ api: state.api, onMessage: flash, onAuthLost: authLost });
   }
   function staffView(route) {
     if (route === "season" || route === "season3") {
@@ -1880,6 +2044,10 @@
     }
     if (route === "suggestions") return state.desk.el;
     if (route === "donate") return state.donations.el;
+    if (route === "votes") {
+      state.polls.load();
+      return state.polls.el;
+    }
     if (route === "keys") {
       state.keys.load();
       return state.keys.el;
@@ -1997,6 +2165,8 @@
     if (route === "season" || route === "season3") {
       const pub = state.publicData?.[route === "season3" ? "season3" : "season"];
       view.replaceChildren(state.publicError || !pub ? offlineSeason() : renderSeasonPublic(pub, Date.now()));
+    } else if (route === "votes") {
+      view.replaceChildren(renderVotesPublic({ api: state.api, onMessage: flash }));
     } else if (route === "donate") {
       view.replaceChildren(renderDonationsPublic(state.publicData?.donations, { offline: Boolean(state.publicError), onRetry: retryPublic }));
     } else {
