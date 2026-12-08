@@ -41,10 +41,14 @@
       patchSuggestion: (id, patch) => call("PATCH", `/api/admin/suggestions/${sid(id)}`, patch, true),
       deleteSuggestion: (id) => call("DELETE", `/api/admin/suggestions/${sid(id)}`, void 0, true),
       suggestionToChecklist: (id, sectionId) => call("POST", `/api/admin/suggestions/${sid(id)}/to-checklist`, sectionId ? { sectionId } : {}, true),
-      saveDonations: (doc) => call("PUT", "/api/admin/donations", doc, true),
+      saveDonations: (donations) => call("PUT", "/api/admin/donations", donations, true),
       listKeys: () => call("GET", "/api/admin/keys", void 0, true),
       createKey: (label, access) => call("POST", "/api/admin/keys", { label, access }, true),
       revokeKey: (id) => call("DELETE", `/api/admin/keys/${sid(id)}`, void 0, true),
+      listDumps: (tag) => call("GET", `/api/admin/dumps${tag ? `?tag=${encodeURIComponent(tag)}` : ""}`, void 0, true),
+      getDump: (id) => call("GET", `/api/admin/dumps/${sid(id)}`, void 0, true),
+      postDump: (dump) => call("POST", "/api/admin/dumps", dump, true),
+      deleteDump: (id) => call("DELETE", `/api/admin/dumps/${sid(id)}`, void 0, true),
       apiUrl: base,
       loginUrl: () => `${base}/auth/login`
     };
@@ -374,17 +378,40 @@
       )))
     );
   }
+  function renderPast(pub) {
+    const { done, total } = pub.progress;
+    return h(
+      "section",
+      { class: "season past" },
+      h(
+        "div",
+        { class: "s-head" },
+        h("h2", { text: pub.title }),
+        pub.intro ? h("p", { class: "intro", text: pub.intro }) : null
+      ),
+      total ? h("div", { class: "s-stats one" }, h(
+        "div",
+        { class: "card prog" },
+        h("span", { class: "big", text: `${done} done` }),
+        h("span", { class: "muted", text: done === total ? "Everything on this list shipped." : `${total - done} more didn't make it in.` })
+      )) : null,
+      pub.sections.length ? h("div", { class: "secs" }, pub.sections.map(sectionCard)) : h(
+        "p",
+        { class: "card empty", text: `The ${pub.title} recap isn't written up yet. For now, see what's coming in Season 4.` },
+        " ",
+        h("a", { href: "#season", text: "Go to Season 4" })
+      )
+    );
+  }
   function renderSeasonPublic(pub, nowMs) {
-    let count = null;
-    if (!pub.past) {
-      count = h("div", { class: "card count", attrs: { "data-launch": pub.launchAt || "", "data-title": pub.title } });
-      fillCountdown(count, nowMs);
-    }
+    if (pub.past) return renderPast(pub);
+    const count = h("div", { class: "card count", attrs: { "data-launch": pub.launchAt || "", "data-title": pub.title } });
+    fillCountdown(count, nowMs);
     const { done, doing, total, percent } = pub.progress;
     const progress = h(
       "div",
       { class: "card prog" },
-      h("span", { class: "big", text: pub.past ? `${done} done` : `${percent}% ready` }),
+      h("span", { class: "big", text: `${percent}% ready` }),
       meter(percent),
       h("span", { class: "muted", text: total ? `${done} of ${total} done, ${doing} in progress` : "Nothing on the list yet." })
     );
@@ -397,337 +424,9 @@
         h("h2", { text: pub.title }),
         pub.intro ? h("p", { class: "intro", text: pub.intro }) : null
       ),
-      h("div", { class: "s-stats" }, ...[count, progress].filter(Boolean)),
+      h("div", { class: "s-stats" }, count, progress),
       pub.sections.length ? h("div", { class: "secs" }, pub.sections.map(sectionCard)) : h("p", { class: "card empty", text: "Nothing to show yet. Check back soon." })
     );
-  }
-  var DONATION_LIMITS = { introMax: 600, linksMax: 12, labelMax: 60, urlMax: 500, noteMax: 200 };
-  var fail2 = (error) => ({ ok: false, error });
-  function cleanUrl(value) {
-    const text = typeof value === "string" ? value.trim() : "";
-    if (!text || text.length > DONATION_LIMITS.urlMax) return "";
-    let url;
-    try {
-      url = new URL(text);
-    } catch {
-      return "";
-    }
-    if (url.protocol !== "https:" || url.username || url.password) return "";
-    return url.toString();
-  }
-  function validateDonations(doc) {
-    if (!doc || typeof doc !== "object") return fail2("The donations page is missing.");
-    const intro = cleanText(doc.intro ?? "", { multiline: true });
-    if (intro.length > DONATION_LIMITS.introMax) return fail2("The donations intro is too long (600 characters max).");
-    if (!Array.isArray(doc.links)) return fail2("The donation links are broken.");
-    if (doc.links.length > DONATION_LIMITS.linksMax) return fail2("Too many donation links (12 max).");
-    const links = [];
-    for (const link of doc.links) {
-      if (!link || typeof link !== "object") return fail2("A donation link is broken.");
-      const label = cleanText(link.label);
-      if (!label) return fail2("Every donation link needs a name, like PayPal or Ko-fi.");
-      if (label.length > DONATION_LIMITS.labelMax) return fail2("A donation link name is too long (60 characters max).");
-      const url = cleanUrl(link.url);
-      if (!url) return fail2(`The link for ${label} must be a full https:// address.`);
-      const note = cleanText(link.note ?? "");
-      if (note.length > DONATION_LIMITS.noteMax) return fail2("A donation note is too long (200 characters max).");
-      links.push({ label, url, note });
-    }
-    return { ok: true, value: { intro, links } };
-  }
-  function renderDonationsPublic(donations, { offline = false, onRetry } = {}) {
-    const el = h("section", { class: "donate" });
-    el.append(h("h2", { text: "Support the server" }));
-    if (offline || !donations) {
-      el.append(h(
-        "div",
-        { class: "card empty bad" },
-        h("p", { text: "Can't reach the server right now. Try again in a minute." }),
-        onRetry ? h("button", { type: "button", class: "btn ghost", text: "Try again", on: { click: onRetry } }) : null
-      ));
-      return el;
-    }
-    if (donations.intro) el.append(h("p", { class: "intro", text: donations.intro }));
-    if (!donations.links.length) {
-      el.append(h("p", { class: "card empty", text: "Donation links are coming soon." }));
-      return el;
-    }
-    el.append(h("ul", { class: "don-list" }, donations.links.map((link) => h(
-      "li",
-      { class: "card don" },
-      h("a", { class: "btn", href: link.url, target: "_blank", rel: "noopener noreferrer", text: `${link.label} ↗` }),
-      link.note ? h("p", { class: "muted", text: link.note }) : null
-    ))));
-    return el;
-  }
-  function createDonationsEditor({ api, initial, onMessage, onAuthLost }) {
-    let doc = structuredClone(initial);
-    let dirty = false;
-    const el = h("section", { class: "editor donate-ed" });
-    const rows = h("div", { class: "don-rows" });
-    const state2 = h("span", { class: "save-state ok", text: "Saved", attrs: { role: "status", "aria-live": "polite" } });
-    const touch = () => {
-      dirty = true;
-      state2.textContent = "Not saved yet";
-      state2.className = "save-state pending";
-    };
-    const intro = h("textarea", { id: "don-intro", value: doc.intro, maxLength: DONATION_LIMITS.introMax, rows: 3, on: { input: (e) => {
-      doc.intro = e.target.value;
-      touch();
-    } } });
-    function row(link, i) {
-      const field = (key, label, max, type = "text") => {
-        const id = `don-${key}-${i}`;
-        return h(
-          "div",
-          {},
-          h("label", { htmlFor: id, text: label }),
-          h("input", { id, type, value: link[key] || "", maxLength: max, on: { input: (e) => {
-            link[key] = e.target.value;
-            touch();
-          } } })
-        );
-      };
-      const remove = twoStepButton("Remove", "Really remove?", () => {
-        doc.links.splice(i, 1);
-        touch();
-        draw();
-      }, "btn ghost danger");
-      return h(
-        "div",
-        { class: "card don-row" },
-        field("label", "Name (e.g. PayPal, Ko-fi, Cash App)", DONATION_LIMITS.labelMax),
-        field("url", "Link (https://…)", DONATION_LIMITS.urlMax, "url"),
-        field("note", "Short note (optional)", DONATION_LIMITS.noteMax),
-        h("div", { class: "row" }, remove)
-      );
-    }
-    function draw() {
-      clear(rows);
-      if (!doc.links.length) rows.append(h("p", { class: "muted", text: 'No links yet. Players see "Donation links are coming soon."' }));
-      doc.links.forEach((link, i) => rows.append(row(link, i)));
-    }
-    const add = h("button", {
-      type: "button",
-      class: "btn alt",
-      text: "Add a link",
-      on: {
-        click: () => {
-          if (doc.links.length >= DONATION_LIMITS.linksMax) return onMessage("That's 12 links already.", "warn");
-          doc.links.push({ label: "", url: "", note: "" });
-          touch();
-          draw();
-          requestAnimationFrame(() => document.getElementById(`don-label-${doc.links.length - 1}`)?.focus());
-        }
-      }
-    });
-    const save = h("button", {
-      type: "button",
-      class: "btn",
-      text: "Save donations page",
-      on: {
-        click: async () => {
-          const checked = validateDonations(doc);
-          if (!checked.ok) {
-            state2.textContent = `Not saved: ${checked.error}`;
-            state2.className = "save-state bad";
-            return;
-          }
-          save.disabled = true;
-          try {
-            const result = await api.saveDonations(checked.value);
-            doc = structuredClone(result.donations);
-            dirty = false;
-            state2.textContent = "Saved. Players see it now.";
-            state2.className = "save-state ok";
-            draw();
-          } catch (err) {
-            if (err.status === 401 || err.status === 403) onAuthLost(err);
-            else {
-              state2.textContent = `Not saved: ${err.message}`;
-              state2.className = "save-state bad";
-            }
-          } finally {
-            save.disabled = false;
-          }
-        }
-      }
-    });
-    el.append(
-      h(
-        "div",
-        { class: "card" },
-        h("h2", { text: "Donations page" }),
-        h("p", { class: "muted", text: "Everyone can see this tab. Links must start with https://." }),
-        h("label", { htmlFor: intro.id, text: "Intro players see" }),
-        intro
-      ),
-      rows,
-      h("div", { class: "row" }, add, save, state2)
-    );
-    draw();
-    return {
-      el,
-      get dirty() {
-        return dirty;
-      }
-    };
-  }
-  var KEY_ACCESS = ["read", "write"];
-  var KEY_ACCESS_LABEL = { read: "Read only", write: "Read and update" };
-  function keyInstructions(apiUrl, secret, access) {
-    const base = String(apiUrl || "").replace(/\/+$/, "");
-    const lines = [
-      "This is the admin to-do list for my Space Engineers server, Golden's Wasteland.",
-      `Read it here: ${base}/api/agent?key=${secret}`,
-      "That page lists every item with its id and explains how to use this key."
-    ];
-    if (access === "write") {
-      lines.push(
-        `You can also update it: send the key as "Authorization: Bearer ${secret}" (never in the URL when changing things).`,
-        `Add an item: POST ${base}/api/agent/items with JSON {"section": "...", "text": "...", "status": "todo|doing|done", "note": "..."}`,
-        `Change an item: PATCH ${base}/api/agent/items/<id> with any of status, text, note, appendNote, publicNote, public, section.`,
-        "Keep new items private (public: false) unless I say players should see them."
-      );
-    }
-    return lines.join("\n");
-  }
-  function createKeysDesk({ api, onMessage, onAuthLost }) {
-    let keys = [];
-    const el = h("section", { class: "desk keys" });
-    const list = h("ul", { class: "cards" });
-    const fresh = h("div", { class: "key-fresh", attrs: { "aria-live": "polite" } });
-    const fail3 = (err) => {
-      if (err.status === 401 || err.status === 403) onAuthLost(err);
-      else onMessage(err.message, "bad");
-    };
-    const label = h("input", { id: "key-label", maxLength: 60, placeholder: "e.g. second account", autocomplete: "off" });
-    const access = h(
-      "select",
-      { id: "key-access" },
-      KEY_ACCESS.map((value) => h("option", { value, text: KEY_ACCESS_LABEL[value], selected: value === "write" }))
-    );
-    const make = h("button", {
-      type: "button",
-      class: "btn",
-      text: "Make a key",
-      on: {
-        click: async () => {
-          make.disabled = true;
-          try {
-            const result = await api.createKey(label.value, access.value);
-            keys = [result.key, ...keys];
-            label.value = "";
-            showSecret(result);
-            draw();
-          } catch (err) {
-            fail3(err);
-          } finally {
-            make.disabled = false;
-          }
-        }
-      }
-    });
-    function copyButton(textToCopy, labelText) {
-      const button = h("button", {
-        type: "button",
-        class: "btn alt",
-        text: labelText,
-        on: {
-          click: async () => {
-            try {
-              await navigator.clipboard.writeText(textToCopy);
-              button.textContent = "Copied";
-              setTimeout(() => {
-                button.textContent = labelText;
-              }, 2500);
-            } catch {
-              onMessage("Couldn't copy. Select the text and copy it by hand.", "warn");
-            }
-          }
-        }
-      });
-      return button;
-    }
-    function showSecret({ key, secret, apiUrl }) {
-      const message = keyInstructions(apiUrl || api.apiUrl, secret, key.access);
-      clear(fresh).append(h(
-        "div",
-        { class: "card key-new" },
-        h("h3", { text: `New key: ${key.label}` }),
-        h("p", { text: "This is the only time the key is shown. Copy the message below and paste it into a chat on your other account. Treat it like a password." }),
-        h("label", { htmlFor: "key-secret", text: "Key" }),
-        h("input", { id: "key-secret", value: secret, readOnly: true, on: { focus: (e) => e.target.select() } }),
-        h("label", { htmlFor: "key-message", text: "Message to paste" }),
-        h("textarea", { id: "key-message", value: message, readOnly: true, rows: key.access === "write" ? 8 : 4, on: { focus: (e) => e.target.select() } }),
-        h(
-          "div",
-          { class: "row" },
-          copyButton(message, "Copy message"),
-          copyButton(secret, "Copy key only"),
-          h("button", { type: "button", class: "btn ghost", text: "Done, hide it", on: { click: () => clear(fresh) } })
-        )
-      ));
-    }
-    function card(key) {
-      const revoke = twoStepButton("Revoke", "Really revoke?", async () => {
-        try {
-          await api.revokeKey(key.id);
-          keys = keys.filter((k) => k.id !== key.id);
-          draw();
-          onMessage(`Revoked "${key.label}". It stops working right away.`, "ok");
-        } catch (err) {
-          fail3(err);
-        }
-      }, "btn ghost danger");
-      return h(
-        "li",
-        { class: "card key-row", attrs: { "data-id": key.id } },
-        h(
-          "div",
-          { class: "sg-top" },
-          h("b", { text: key.label }),
-          h("span", { class: `chip ${key.access === "write" ? "st-doing" : "st-todo"}`, text: KEY_ACCESS_LABEL[key.access] }),
-          h("code", { text: key.hint })
-        ),
-        h("p", { class: "muted small", text: `Made ${timeAgo(key.createdAt)} by ${key.createdBy || "staff"}. ${key.lastUsedAt ? `Last used ${timeAgo(key.lastUsedAt)}.` : "Not used yet."}` }),
-        h("div", { class: "row" }, revoke)
-      );
-    }
-    function draw() {
-      clear(list);
-      if (!keys.length) list.append(h("li", { class: "card empty", text: "No keys yet." }));
-      for (const key of keys) list.append(card(key));
-    }
-    el.append(
-      h("div", { class: "desk-head" }, h("h2", { text: "Keys for other accounts" })),
-      h("p", { class: "muted", text: `A key lets another account read this whole list (private items included), and with "Read and update" also add items and change them. It can't delete items, touch suggestions or make keys. Revoke a key any time.` }),
-      h(
-        "div",
-        { class: "card" },
-        h(
-          "div",
-          { class: "key-form" },
-          h("div", {}, h("label", { htmlFor: label.id, text: "Name it" }), label),
-          h("div", {}, h("label", { htmlFor: access.id, text: "Access" }), access),
-          h("div", { class: "row" }, make)
-        )
-      ),
-      fresh,
-      list
-    );
-    draw();
-    return {
-      el,
-      async load() {
-        try {
-          keys = (await api.listKeys()).keys;
-          draw();
-        } catch (err) {
-          fail3(err);
-        }
-      }
-    };
   }
   var FILTERS = [["all", "All items"], ["open", "Not done"], ["public", "Public"], ["private", "Private"]];
   var pad = (n) => String(n).padStart(2, "0");
@@ -743,10 +442,10 @@
   var iconButton = (label, glyph, onClick, disabled) => h("button", { type: "button", class: "btn ghost icon", text: glyph, disabled, attrs: { "aria-label": label, title: label }, on: { click: onClick } });
   function createSeasonEditor({ api, initial, onMessage, onAuthLost, onSectionsChanged }) {
     let doc = structuredClone(initial.doc);
-    let version = initial.version;
     let base = structuredClone(initial.doc);
-    let filter = "all";
+    let version = initial.version;
     let seasonView = CURRENT_SEASON;
+    let filter = "all";
     let timer = 0;
     let saving = false;
     let again = false;
@@ -767,6 +466,11 @@
     function updateStats() {
       const overall = seasonProgress(allItems(doc));
       const shown = publicSeason(doc).progress;
+      if (seasonView !== CURRENT_SEASON) {
+        const past = publicSeason(doc, seasonView).progress;
+        stats.textContent = `Players see ${past.total} public items on the Season ${seasonView} tab.`;
+        return;
+      }
       stats.textContent = `Players see ${shown.percent}% ready from ${shown.total} public items. Everything: ${overall.percent}%, ${overall.done} of ${overall.total} done.`;
     }
     function settle() {
@@ -818,17 +522,15 @@
           if (validateSeason(merged).ok) {
             doc = merged;
             again = true;
-            render2();
-            onSectionsChanged?.(doc.sections);
-            onMessage("The list was changed somewhere else at the same time (another staff member or a list key). Both sets of changes were kept.", "warn");
+            onMessage("The list changed somewhere else at the same time (another staff member or a list key). Both sets of changes were kept.", "warn");
           } else {
             doc = structuredClone(theirs);
             dirty = false;
-            render2();
-            onSectionsChanged?.(doc.sections);
             onMessage("Someone else changed the list, so it was reloaded.", "warn");
             setSave("Reloaded the latest copy", "warn");
           }
+          render2();
+          onSectionsChanged?.(doc.sections);
         } else if (err.status === 401 || err.status === 403) {
           onAuthLost(err);
         } else {
@@ -895,18 +597,19 @@
         text: "Add section",
         on: {
           click: () => {
-            const section = { id: makeId("s"), title: "New section", season: seasonView === "both" ? CURRENT_SEASON : seasonView, items: [] };
+            const section = { id: makeId("s"), title: "New section", season: seasonView, items: [] };
             doc.sections.push(section);
             changed({ structure: true });
             focusLater(`[data-sec="${section.id}"] .sec-title`, true);
           }
         }
       });
+      const past = seasonView !== CURRENT_SEASON;
       return h(
         "div",
         { class: "card ed-head" },
-        h("h2", { text: "Checklist" }),
-        h("p", { class: "muted", text: `Changes save by themselves. Only Season ${CURRENT_SEASON} items marked Public show on the player page.` }),
+        h("h2", { text: past ? `Season ${seasonView} recap` : "Season checklist" }),
+        h("p", { class: "muted", text: past ? `Sections here show on the Season ${seasonView} tab. Only items marked Public show to players. The name, date and intro below are for Season ${CURRENT_SEASON}.` : "Changes save by themselves. Only items marked Public show on the player page." }),
         h(
           "div",
           { class: "ed-fields" },
@@ -916,26 +619,6 @@
         ),
         h("div", { class: "ed-bar" }, saveState, saveNow, stats),
         h("div", { class: "row ed-tools" }, h("label", { htmlFor: "ed-filter", text: "Show" }), filterSelect, addSection)
-      );
-    }
-    function seasonTabs() {
-      const seasons = [...new Set([...SEASONS, ...doc.sections.map(sectionSeason)])].sort((a, b) => Number(b) - Number(a));
-      const choices = [...seasons.map((x) => [x, `Season ${x}`]), ["both", "Both"]];
-      return h(
-        "div",
-        { class: "filters season-tabs", attrs: { role: "group", "aria-label": "Which season" } },
-        choices.map(([value, label]) => {
-          const count = value === "both" ? doc.sections.length : doc.sections.filter((x) => sectionSeason(x) === value).length;
-          return h("button", {
-            type: "button",
-            class: `pill${seasonView === value ? " on" : ""}`,
-            attrs: { "aria-pressed": seasonView === value ? "true" : "false", "data-season": value },
-            on: { click: () => {
-              seasonView = value;
-              renderList();
-            } }
-          }, label, h("b", { text: `${count} sections` }));
-        })
       );
     }
     function itemRow(section, item) {
@@ -1007,7 +690,7 @@
             changed({ structure: true });
           }
         }
-      }, doc.sections.map((s) => h("option", { value: s.id, text: s.title || "Untitled section", selected: s === section })));
+      }, doc.sections.filter((s) => sectionSeason(s) === sectionSeason(section)).map((s) => h("option", { value: s.id, text: s.title || "Untitled section", selected: s === section })));
       const shift = (delta) => {
         const i = index();
         const j = i + delta;
@@ -1076,14 +759,18 @@
         [doc.sections[si], doc.sections[j]] = [doc.sections[j], doc.sections[si]];
         changed({ structure: true });
       };
+      const seasons = [...new Set([...SEASONS, mySeason])];
       const seasonPick = h("select", {
-        class: "sec-season",
-        attrs: { "aria-label": "Season for this section" },
-        on: { change: (e) => {
-          section.season = e.target.value;
-          changed({ structure: true });
-        } }
-      }, [...new Set([...SEASONS, mySeason])].map((x) => h("option", { value: x, text: `Season ${x}`, selected: x === mySeason })));
+        id: `ss-${section.id}`,
+        attrs: { "aria-label": "Which season this section belongs to" },
+        on: {
+          change: (e) => {
+            section.season = e.target.value;
+            changed({ structure: true });
+            onMessage(`Moved "${section.title}" to the Season ${e.target.value} tab.`, "ok");
+          }
+        }
+      }, seasons.map((n) => h("option", { value: n, text: `Season ${n}`, selected: n === mySeason })));
       const count = section.items.length;
       const remove = twoStepButton("Delete section", count ? `Delete it and its ${count} items?` : "Really delete?", () => {
         doc.sections.splice(si, 1);
@@ -1130,18 +817,15 @@
     }
     function renderList() {
       clear(list);
-      list.append(seasonTabs());
-      const groups = seasonView === "both" ? [...new Set(doc.sections.map(sectionSeason))].sort((a, b) => Number(b) - Number(a)) : [seasonView];
       let shown = 0;
-      for (const group of groups) {
-        if (seasonView === "both") list.append(h("h2", { class: "season-head", text: `Season ${group}` }));
-        doc.sections.forEach((section, si) => {
-          if (sectionSeason(section) !== group) return;
-          shown += 1;
-          list.append(sectionCard2(section, si));
-        });
+      doc.sections.forEach((section, si) => {
+        if (sectionSeason(section) !== seasonView) return;
+        shown += 1;
+        list.append(sectionCard2(section, si));
+      });
+      if (!shown) {
+        list.append(h("p", { class: "card empty", text: seasonView === CURRENT_SEASON ? "No sections yet. Use Add section above." : `Nothing on the Season ${seasonView} tab yet. Use Add section above, or move a finished section here with its Season picker.` }));
       }
-      if (!shown) list.append(h("p", { class: "card empty", text: "No sections for this season yet. Use Add section above." }));
     }
     function render2() {
       clear(el).append(header(), list);
@@ -1151,21 +835,21 @@
     render2();
     return {
       el,
-      showSeason(value) {
-        if (seasonView === value) return;
-        seasonView = value;
-        renderList();
-      },
       get dirty() {
         return dirty || saving;
       },
       get sections() {
         return doc.sections;
       },
+      showSeason(value) {
+        if (seasonView === value) return;
+        seasonView = value;
+        render2();
+      },
       replace(season) {
         clearTimeout(timer);
-        base = structuredClone(season.doc);
         doc = structuredClone(season.doc);
+        base = structuredClone(season.doc);
         version = season.version;
         dirty = false;
         render2();
@@ -1326,7 +1010,7 @@
     const el = h("section", { class: "desk" });
     const filters = h("div", { class: "filters", attrs: { role: "group", "aria-label": "Filter suggestions" } });
     const cards = h("ul", { class: "cards" });
-    const fail3 = (err) => {
+    const fail4 = (err) => {
       if (err.status === 401 || err.status === 403) onAuthLost(err);
       else onMessage(err.message, "bad");
     };
@@ -1376,7 +1060,7 @@
           swap(suggestion);
           if (done) onMessage(done(suggestion), "ok");
         } catch (err) {
-          fail3(err);
+          fail4(err);
           swap(list.find((x) => x.id === s.id) || s);
         }
       };
@@ -1420,7 +1104,7 @@
               note.dataset.dirty = "";
               saved.textContent = suggestion.isPublic && suggestion.reply ? "Saved. Players can see the reply." : "Saved.";
             } catch (err) {
-              fail3(err);
+              fail4(err);
             } finally {
               saveText.disabled = false;
             }
@@ -1443,7 +1127,7 @@
               swap(result.suggestion);
               onMessage("Added to the Season 4 checklist as a private item.", "ok");
             } catch (err) {
-              fail3(err);
+              fail4(err);
               add.disabled = false;
             }
           }
@@ -1456,7 +1140,7 @@
           draw();
           onMessage("Suggestion deleted.", "ok");
         } catch (err) {
-          fail3(err);
+          fail4(err);
         }
       }, "btn ghost danger");
       return h(
@@ -1503,8 +1187,528 @@
       }
     };
   }
+  var DONATION_LIMITS = { introMax: 600, linksMax: 12, labelMax: 60, urlMax: 500, noteMax: 200 };
+  var fail2 = (error) => ({ ok: false, error });
+  function cleanUrl(value) {
+    const text = typeof value === "string" ? value.trim() : "";
+    if (!text || text.length > DONATION_LIMITS.urlMax) return "";
+    let url;
+    try {
+      url = new URL(text);
+    } catch {
+      return "";
+    }
+    if (url.protocol !== "https:" || url.username || url.password) return "";
+    return url.toString();
+  }
+  function validateDonations(doc) {
+    if (!doc || typeof doc !== "object") return fail2("The donations page is missing.");
+    const intro = cleanText(doc.intro ?? "", { multiline: true });
+    if (intro.length > DONATION_LIMITS.introMax) return fail2("The donations intro is too long (600 characters max).");
+    if (!Array.isArray(doc.links)) return fail2("The donation links are broken.");
+    if (doc.links.length > DONATION_LIMITS.linksMax) return fail2("Too many donation links (12 max).");
+    const links = [];
+    for (const link of doc.links) {
+      if (!link || typeof link !== "object") return fail2("A donation link is broken.");
+      const label = cleanText(link.label);
+      if (!label) return fail2("Every donation link needs a name, like PayPal or Ko-fi.");
+      if (label.length > DONATION_LIMITS.labelMax) return fail2("A donation link name is too long (60 characters max).");
+      const url = cleanUrl(link.url);
+      if (!url) return fail2(`The link for ${label} must be a full https:// address.`);
+      const note = cleanText(link.note ?? "");
+      if (note.length > DONATION_LIMITS.noteMax) return fail2("A donation note is too long (200 characters max).");
+      links.push({ label, url, note });
+    }
+    return { ok: true, value: { intro, links } };
+  }
+  function renderDonationsPublic(donations, { offline = false, onRetry } = {}) {
+    const el = h("section", { class: "donate" });
+    el.append(h("h2", { text: "Support the server" }));
+    if (offline || !donations) {
+      el.append(h(
+        "div",
+        { class: "card empty bad" },
+        h("p", { text: "Can't reach the server right now. Try again in a minute." }),
+        onRetry ? h("button", { type: "button", class: "btn ghost", text: "Try again", on: { click: onRetry } }) : null
+      ));
+      return el;
+    }
+    if (donations.intro) el.append(h("p", { class: "intro", text: donations.intro }));
+    if (!donations.links.length) {
+      el.append(h("p", { class: "card empty", text: "Donation links are coming soon." }));
+      return el;
+    }
+    el.append(h("ul", { class: "don-list" }, donations.links.map((link) => h(
+      "li",
+      { class: "card don" },
+      h("a", { class: "btn", href: link.url, target: "_blank", rel: "noopener noreferrer", text: `${link.label} ↗` }),
+      link.note ? h("p", { class: "muted", text: link.note }) : null
+    ))));
+    return el;
+  }
+  function createDonationsEditor({ api, initial, onMessage, onAuthLost }) {
+    let doc = structuredClone(initial);
+    let dirty = false;
+    const el = h("section", { class: "editor donate-ed" });
+    const rows = h("div", { class: "don-rows" });
+    const saveState = h("span", { class: "save-state ok", text: "Saved", attrs: { role: "status", "aria-live": "polite" } });
+    const touch = () => {
+      dirty = true;
+      saveState.textContent = "Not saved yet";
+      saveState.className = "save-state pending";
+    };
+    const intro = h("textarea", { id: "don-intro", value: doc.intro, maxLength: DONATION_LIMITS.introMax, rows: 3, on: { input: (e) => {
+      doc.intro = e.target.value;
+      touch();
+    } } });
+    function row(link, i) {
+      const field = (key, label, max, type = "text") => {
+        const id = `don-${key}-${i}`;
+        return h(
+          "div",
+          {},
+          h("label", { htmlFor: id, text: label }),
+          h("input", { id, type, value: link[key] || "", maxLength: max, on: { input: (e) => {
+            link[key] = e.target.value;
+            touch();
+          } } })
+        );
+      };
+      const remove = twoStepButton("Remove", "Really remove?", () => {
+        doc.links.splice(i, 1);
+        touch();
+        draw();
+      }, "btn ghost danger");
+      return h(
+        "div",
+        { class: "card don-row" },
+        field("label", "Name (e.g. PayPal, Ko-fi, Cash App)", DONATION_LIMITS.labelMax),
+        field("url", "Link (https://…)", DONATION_LIMITS.urlMax, "url"),
+        field("note", "Short note (optional)", DONATION_LIMITS.noteMax),
+        h("div", { class: "row" }, remove)
+      );
+    }
+    function draw() {
+      clear(rows);
+      if (!doc.links.length) rows.append(h("p", { class: "muted", text: 'No links yet. Players see "Donation links are coming soon."' }));
+      doc.links.forEach((link, i) => rows.append(row(link, i)));
+    }
+    const add = h("button", {
+      type: "button",
+      class: "btn alt",
+      text: "Add a link",
+      on: {
+        click: () => {
+          if (doc.links.length >= DONATION_LIMITS.linksMax) return onMessage("That's 12 links already.", "warn");
+          doc.links.push({ label: "", url: "", note: "" });
+          touch();
+          draw();
+          requestAnimationFrame(() => document.getElementById(`don-label-${doc.links.length - 1}`)?.focus());
+        }
+      }
+    });
+    const save = h("button", {
+      type: "button",
+      class: "btn",
+      text: "Save donations page",
+      on: {
+        click: async () => {
+          const checked = validateDonations(doc);
+          if (!checked.ok) {
+            saveState.textContent = `Not saved: ${checked.error}`;
+            saveState.className = "save-state bad";
+            return;
+          }
+          save.disabled = true;
+          try {
+            const result = await api.saveDonations(checked.value);
+            doc = structuredClone(result.donations);
+            dirty = false;
+            saveState.textContent = "Saved. Players see it now.";
+            saveState.className = "save-state ok";
+            draw();
+          } catch (err) {
+            if (err.status === 401 || err.status === 403) onAuthLost(err);
+            else {
+              saveState.textContent = `Not saved: ${err.message}`;
+              saveState.className = "save-state bad";
+            }
+          } finally {
+            save.disabled = false;
+          }
+        }
+      }
+    });
+    el.append(
+      h(
+        "div",
+        { class: "card" },
+        h("h2", { text: "Donations page" }),
+        h("p", { class: "muted", text: "Everyone can see this tab. Links must start with https://." }),
+        h("label", { htmlFor: intro.id, text: "Intro players see" }),
+        intro
+      ),
+      rows,
+      h("div", { class: "row" }, add, save, saveState)
+    );
+    draw();
+    return {
+      el,
+      get dirty() {
+        return dirty;
+      }
+    };
+  }
+  var DUMP_LIMITS = { titleMax: 120, bodyMax: 2e5, tagsMax: 8, tagMax: 30, toMax: 60, keep: 500 };
+  var fail3 = (error) => ({ ok: false, error });
+  function cleanTags(value) {
+    const raw = Array.isArray(value) ? value : String(value ?? "").split(",");
+    const tags = [];
+    for (const entry of raw) {
+      const tag = String(entry ?? "").trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9_-]/g, "");
+      if (tag && tag.length <= DUMP_LIMITS.tagMax && !tags.includes(tag)) tags.push(tag);
+      if (tags.length === DUMP_LIMITS.tagsMax) break;
+    }
+    return tags;
+  }
+  function validateDump(input) {
+    if (!input || typeof input !== "object") return fail3("Send a JSON object with title and body.");
+    const title = cleanText(input.title);
+    if (!title) return fail3("A dump needs a title.");
+    if (title.length > DUMP_LIMITS.titleMax) return fail3("The title is too long (120 characters max).");
+    const body = typeof input.body === "string" ? input.body.replace(/\r\n?/g, "\n").replace(/\u0000/g, "") : "";
+    if (!body.trim()) return fail3("The body is empty.");
+    if (body.length > DUMP_LIMITS.bodyMax) return fail3("The body is too big (200,000 characters max). Split it into parts.");
+    const to = cleanText(input.to ?? "").slice(0, DUMP_LIMITS.toMax);
+    return { ok: true, value: { title, body, tags: cleanTags(input.tags), to } };
+  }
+  var sizeText = (n) => n >= 1e4 ? `${Math.round(n / 1e3)}k characters` : `${n.toLocaleString()} characters`;
+  function createDumpsDesk({ api, onMessage, onAuthLost }) {
+    let dumps = [];
+    let tag = "";
+    let openId = null;
+    const bodies = new Map();
+    const el = h("section", { class: "desk dumps" });
+    const list = h("ul", { class: "cards dump-list" });
+    const tagBar = h("div", { class: "filters", attrs: { role: "group", "aria-label": "Filter by tag" } });
+    const fail4 = (err) => {
+      if (err.status === 401 || err.status === 403) onAuthLost(err);
+      else onMessage(err.message, "bad");
+    };
+    async function copy(text, button, label) {
+      try {
+        await navigator.clipboard.writeText(text);
+        button.textContent = "Copied";
+        setTimeout(() => {
+          button.textContent = label;
+        }, 2500);
+      } catch {
+        onMessage("Couldn't copy. Select the text and copy it by hand.", "warn");
+      }
+    }
+    const title = h("input", { id: "dump-title", maxLength: DUMP_LIMITS.titleMax, placeholder: "What this is, e.g. Planet texture list", autocomplete: "off" });
+    const tags = h("input", { id: "dump-tags", placeholder: "s4, planet", autocomplete: "off" });
+    const to = h("input", { id: "dump-to", maxLength: DUMP_LIMITS.toMax, placeholder: "Optional, e.g. trade chat", autocomplete: "off" });
+    const body = h("textarea", { id: "dump-body", rows: 8, maxLength: DUMP_LIMITS.bodyMax, attrs: { spellcheck: "false" } });
+    const post = h("button", {
+      type: "button",
+      class: "btn",
+      text: "Post dump",
+      on: {
+        click: async () => {
+          const checked = validateDump({ title: title.value, body: body.value, tags: tags.value, to: to.value });
+          if (!checked.ok) return onMessage(checked.error, "warn");
+          post.disabled = true;
+          try {
+            const { dump } = await api.postDump(checked.value);
+            dumps = [dump, ...dumps.filter((d) => d.id !== dump.id)];
+            bodies.set(dump.id, checked.value.body);
+            title.value = "";
+            body.value = "";
+            to.value = "";
+            onMessage(`Posted "${dump.title}".`, "ok");
+            draw();
+          } catch (err) {
+            fail4(err);
+          } finally {
+            post.disabled = false;
+          }
+        }
+      }
+    });
+    function drawTags() {
+      const all = [...new Set(dumps.flatMap((d) => d.tags))].sort();
+      clear(tagBar);
+      if (!all.length) return;
+      for (const [value, label] of [["", "All"], ...all.map((t) => [t, `#${t}`])]) {
+        tagBar.append(h("button", {
+          type: "button",
+          class: `pill${tag === value ? " on" : ""}`,
+          text: label,
+          attrs: { "aria-pressed": tag === value ? "true" : "false" },
+          on: { click: () => {
+            tag = value;
+            draw();
+          } }
+        }));
+      }
+    }
+    async function open(dump) {
+      if (openId === dump.id) {
+        openId = null;
+        draw();
+        return;
+      }
+      openId = dump.id;
+      draw();
+      if (bodies.has(dump.id)) return;
+      try {
+        const full = (await api.getDump(dump.id)).dump;
+        bodies.set(dump.id, full.body);
+      } catch (err) {
+        openId = null;
+        fail4(err);
+      }
+      draw();
+    }
+    function card(dump) {
+      const isOpen = openId === dump.id;
+      const text = bodies.get(dump.id);
+      const meta = [`From ${dump.author}`, dump.to ? `for ${dump.to}` : "", timeAgo(dump.createdAt), sizeText(dump.size)].filter(Boolean).join(" · ");
+      const remove = twoStepButton("Delete", "Really delete?", async () => {
+        try {
+          await api.deleteDump(dump.id);
+          dumps = dumps.filter((d) => d.id !== dump.id);
+          bodies.delete(dump.id);
+          draw();
+        } catch (err) {
+          fail4(err);
+        }
+      }, "btn ghost danger");
+      const toggle = h("button", { type: "button", class: "btn alt", text: isOpen ? "Hide" : "Read", attrs: { "aria-expanded": String(isOpen) }, on: { click: () => open(dump) } });
+      const copyButton = h("button", { type: "button", class: "btn ghost", text: "Copy", disabled: !text, on: { click: (e) => copy(text, e.target, "Copy") } });
+      return h(
+        "li",
+        { class: "card dump", attrs: { "data-id": dump.id } },
+        h(
+          "div",
+          { class: "sg-top" },
+          h("b", { text: dump.title }),
+          ...dump.tags.map((t) => h("span", { class: "chip tag", text: `#${t}` }))
+        ),
+        h("p", { class: "muted small", text: meta }),
+        isOpen ? h("pre", { class: "dump-body", text: text ?? "Loading…", attrs: { tabindex: "0" } }) : null,
+        h("div", { class: "row" }, toggle, isOpen ? copyButton : null, remove)
+      );
+    }
+    function draw() {
+      drawTags();
+      clear(list);
+      const shown = tag ? dumps.filter((d) => d.tags.includes(tag)) : dumps;
+      if (!shown.length) list.append(h("li", { class: "card empty", text: dumps.length ? "No dumps with that tag." : "Nothing in the dump box yet. Chats with a list key post here; you can post too." }));
+      for (const dump of shown) list.append(card(dump));
+    }
+    el.append(
+      h("div", { class: "desk-head" }, h("h2", { text: "Dump box" })),
+      h("p", { class: "muted", text: `A shared drop for notes and data between chats and accounts. Anything with a "Read and update" key can post; any key can read. Only staff see this tab. The newest ${DUMP_LIMITS.keep} dumps are kept.` }),
+      h(
+        "details",
+        { class: "card dump-new" },
+        h("summary", { text: "Post a dump yourself" }),
+        h(
+          "div",
+          { class: "key-form" },
+          h("div", {}, h("label", { htmlFor: title.id, text: "Title" }), title),
+          h("div", {}, h("label", { htmlFor: tags.id, text: "Tags (commas between)" }), tags),
+          h("div", {}, h("label", { htmlFor: to.id, text: "For" }), to)
+        ),
+        h("label", { htmlFor: body.id, text: "Data" }),
+        body,
+        h("div", { class: "row" }, post)
+      ),
+      tagBar,
+      list
+    );
+    draw();
+    return {
+      el,
+      async load() {
+        try {
+          dumps = (await api.listDumps()).dumps;
+          if (tag && !dumps.some((d) => d.tags.includes(cleanTags(tag)[0]))) tag = "";
+          draw();
+        } catch (err) {
+          fail4(err);
+        }
+      }
+    };
+  }
+  var KEY_ACCESS = ["read", "write"];
+  var KEY_ACCESS_LABEL = { read: "Read only", write: "Read and update" };
+  function keyInstructions(apiUrl, secret, access) {
+    const base = String(apiUrl || "").replace(/\/+$/, "");
+    const lines = [
+      "This is the admin to-do list for my Space Engineers server, Golden's Wasteland.",
+      `Read it here: ${base}/api/agent?key=${secret}`,
+      "That page lists every item with its id and explains how to use this key."
+    ];
+    if (access === "write") {
+      lines.push(
+        `You can also update it: send the key as "Authorization: Bearer ${secret}" (never in the URL when changing things).`,
+        `Add an item: POST ${base}/api/agent/items with JSON {"section": "...", "text": "...", "status": "todo|doing|done", "note": "..."}`,
+        `Change an item: PATCH ${base}/api/agent/items/<id> with any of status, text, note, appendNote, publicNote, public, section.`,
+        "Keep new items private (public: false) unless I say players should see them.",
+        "",
+        "There's also a dump box for passing data between chats or accounts:",
+        `Post one: POST ${base}/api/agent/dumps with JSON {"title": "...", "body": "...", "tags": ["s4"], "to": "who it's for"}`,
+        `List them: GET ${base}/api/agent/dumps (add ?tag=... or ?to=... to filter). Read one: GET ${base}/api/agent/dumps/<id>?format=text`,
+        "Tag dumps so the next chat can find them, and put what the data is in the title."
+      );
+    } else {
+      lines.push(`Read the dump box too: ${base}/api/agent/dumps?key=${secret} lists them, and ${base}/api/agent/dumps/<id>?format=text&key=${secret} reads one.`);
+    }
+    return lines.join("\n");
+  }
+  function createKeysDesk({ api, onMessage, onAuthLost }) {
+    let keys = [];
+    const el = h("section", { class: "desk keys" });
+    const list = h("ul", { class: "cards" });
+    const fresh = h("div", { class: "key-fresh", attrs: { "aria-live": "polite" } });
+    const fail4 = (err) => {
+      if (err.status === 401 || err.status === 403) onAuthLost(err);
+      else onMessage(err.message, "bad");
+    };
+    const label = h("input", { id: "key-label", maxLength: 60, placeholder: "e.g. second account", autocomplete: "off" });
+    const access = h(
+      "select",
+      { id: "key-access" },
+      KEY_ACCESS.map((value) => h("option", { value, text: KEY_ACCESS_LABEL[value], selected: value === "write" }))
+    );
+    const make = h("button", {
+      type: "button",
+      class: "btn",
+      text: "Make a key",
+      on: {
+        click: async () => {
+          make.disabled = true;
+          try {
+            const result = await api.createKey(label.value, access.value);
+            keys = [result.key, ...keys];
+            label.value = "";
+            showSecret(result);
+            draw();
+          } catch (err) {
+            fail4(err);
+          } finally {
+            make.disabled = false;
+          }
+        }
+      }
+    });
+    function copyButton(textToCopy, labelText) {
+      const button = h("button", {
+        type: "button",
+        class: "btn alt",
+        text: labelText,
+        on: {
+          click: async () => {
+            try {
+              await navigator.clipboard.writeText(textToCopy);
+              button.textContent = "Copied";
+              setTimeout(() => {
+                button.textContent = labelText;
+              }, 2500);
+            } catch {
+              onMessage("Couldn't copy. Select the text and copy it by hand.", "warn");
+            }
+          }
+        }
+      });
+      return button;
+    }
+    function showSecret({ key, secret, apiUrl }) {
+      const message = keyInstructions(apiUrl || api.apiUrl, secret, key.access);
+      clear(fresh).append(h(
+        "div",
+        { class: "card key-new" },
+        h("h3", { text: `New key: ${key.label}` }),
+        h("p", { text: "This is the only time the key is shown. Copy the message below and paste it into a chat on your other account. Treat it like a password." }),
+        h("label", { htmlFor: "key-secret", text: "Key" }),
+        h("input", { id: "key-secret", value: secret, readOnly: true, on: { focus: (e) => e.target.select() } }),
+        h("label", { htmlFor: "key-message", text: "Message to paste" }),
+        h("textarea", { id: "key-message", value: message, readOnly: true, rows: key.access === "write" ? 8 : 4, on: { focus: (e) => e.target.select() } }),
+        h(
+          "div",
+          { class: "row" },
+          copyButton(message, "Copy message"),
+          copyButton(secret, "Copy key only"),
+          h("button", { type: "button", class: "btn ghost", text: "Done, hide it", on: { click: () => clear(fresh) } })
+        )
+      ));
+    }
+    function card(key) {
+      const revoke = twoStepButton("Revoke", "Really revoke?", async () => {
+        try {
+          await api.revokeKey(key.id);
+          keys = keys.filter((k) => k.id !== key.id);
+          draw();
+          onMessage(`Revoked "${key.label}". It stops working right away.`, "ok");
+        } catch (err) {
+          fail4(err);
+        }
+      }, "btn ghost danger");
+      return h(
+        "li",
+        { class: "card key-row", attrs: { "data-id": key.id } },
+        h(
+          "div",
+          { class: "sg-top" },
+          h("b", { text: key.label }),
+          h("span", { class: `chip ${key.access === "write" ? "st-doing" : "st-todo"}`, text: KEY_ACCESS_LABEL[key.access] }),
+          h("code", { text: key.hint })
+        ),
+        h("p", { class: "muted small", text: `Made ${timeAgo(key.createdAt)} by ${key.createdBy || "staff"}. ${key.lastUsedAt ? `Last used ${timeAgo(key.lastUsedAt)}.` : "Not used yet."}` }),
+        h("div", { class: "row" }, revoke)
+      );
+    }
+    function draw() {
+      clear(list);
+      if (!keys.length) list.append(h("li", { class: "card empty", text: "No keys yet." }));
+      for (const key of keys) list.append(card(key));
+    }
+    el.append(
+      h("div", { class: "desk-head" }, h("h2", { text: "Keys for other accounts" })),
+      h("p", { class: "muted", text: `A key lets another account read this whole list (private items included) and the dump box. With "Read and update" it can also add and change items and post dumps. It can't delete items, touch suggestions or make keys. Revoke a key any time.` }),
+      h(
+        "div",
+        { class: "card" },
+        h(
+          "div",
+          { class: "key-form" },
+          h("div", {}, h("label", { htmlFor: label.id, text: "Name it" }), label),
+          h("div", {}, h("label", { htmlFor: access.id, text: "Access" }), access),
+          h("div", { class: "row" }, make)
+        )
+      ),
+      fresh,
+      list
+    );
+    draw();
+    return {
+      el,
+      async load() {
+        try {
+          keys = (await api.listKeys()).keys;
+          draw();
+        } catch (err) {
+          fail4(err);
+        }
+      }
+    };
+  }
   var TOKEN_KEY = "gwHubToken";
-  var ROUTES = ["season", "season3", "suggestions", "donations", "keys"];
+  var ROUTES = ["season", "season3", "suggestions", "donate", "keys", "dumps"];
+  var STAFF_ROUTES = ["keys", "dumps"];
   var SIGNED_OUT = "Your staff sign-in ended. Sign in again.";
   var SIGNIN_ERRORS = {
     state: "Sign-in took too long or started in another tab. Try again.",
@@ -1547,8 +1751,9 @@
     publicError: null,
     editor: null,
     desk: null,
-    keys: null,
     donations: null,
+    keys: null,
+    dumps: null,
     renderId: 0
   };
   var $ = (id) => document.getElementById(id);
@@ -1576,6 +1781,7 @@
   }
   function currentRoute() {
     const route = location.hash.slice(1);
+    if (STAFF_ROUTES.includes(route) && !(state.staff && !state.preview)) return "season";
     return ROUTES.includes(route) ? route : "season";
   }
   function goTo(route) {
@@ -1596,7 +1802,7 @@
       else flash(SIGNIN_ERRORS.discord, "bad");
     } else if (hash.startsWith("signin-denied=")) {
       const id = safeDecode(hash.slice(14)).replace(/\D/g, "") || "unknown";
-      flash(`That Discord account isn't on the staff list (ID ${id}). If it's yours, add ${id} or the account's Discord username to ADMIN_IDS in the gw-hub Worker settings.`, "warn");
+      flash(`That Discord account isn't on the staff list (ID ${id}). If it's yours, add ${id} or your Discord username to ADMIN_IDS in the gw-hub Worker settings.`, "warn");
     } else if (hash.startsWith("signin-error=")) {
       flash(SIGNIN_ERRORS[hash.slice(13)] || "Sign-in didn't work. Try again.", "bad");
     } else if (state.api.localSignIn && hash === state.api.localSignIn) {
@@ -1619,8 +1825,9 @@
     state.preview = false;
     state.editor = null;
     state.desk = null;
-    state.keys = null;
     state.donations = null;
+    state.keys = null;
+    state.dumps = null;
     state.publicData = null;
   }
   function authLost() {
@@ -1664,7 +1871,21 @@
     });
     state.donations = createDonationsEditor({ api: state.api, initial: data.donations, onMessage: flash, onAuthLost: authLost });
     state.keys = createKeysDesk({ api: state.api, onMessage: flash, onAuthLost: authLost });
-    state.keys.load();
+    state.dumps = createDumpsDesk({ api: state.api, onMessage: flash, onAuthLost: authLost });
+  }
+  function staffView(route) {
+    if (route === "season" || route === "season3") {
+      state.editor.showSeason(route === "season3" ? "3" : "4");
+      return state.editor.el;
+    }
+    if (route === "suggestions") return state.desk.el;
+    if (route === "donate") return state.donations.el;
+    if (route === "keys") {
+      state.keys.load();
+      return state.keys.el;
+    }
+    state.dumps.load();
+    return state.dumps.el;
   }
   async function loadPublic() {
     try {
@@ -1765,10 +1986,7 @@
         }
       }
       if (id !== state.renderId) return;
-      if (route === "season3") state.editor.showSeason?.("3");
-      else if (route === "season") state.editor.showSeason?.("4");
-      const staffViews = { season: state.editor.el, season3: state.editor.el, suggestions: state.desk.el, donations: state.donations.el, keys: state.keys.el };
-      view.replaceChildren(staffViews[route]);
+      view.replaceChildren(staffView(route));
       return;
     }
     if (!state.publicData && !state.publicError) {
@@ -1776,13 +1994,11 @@
       await loadPublic();
     }
     if (id !== state.renderId) return;
-    if (route === "donations") {
+    if (route === "season" || route === "season3") {
+      const pub = state.publicData?.[route === "season3" ? "season3" : "season"];
+      view.replaceChildren(state.publicError || !pub ? offlineSeason() : renderSeasonPublic(pub, Date.now()));
+    } else if (route === "donate") {
       view.replaceChildren(renderDonationsPublic(state.publicData?.donations, { offline: Boolean(state.publicError), onRetry: retryPublic }));
-    } else if (route === "season3") {
-      const past = state.publicData?.season3 || { title: "Season 3", intro: "", past: true, sections: [], progress: { done: 0, doing: 0, total: 0, percent: 0 } };
-      view.replaceChildren(state.publicError ? offlineSeason() : renderSeasonPublic(past, Date.now()));
-    } else if (route === "season" || route === "keys") {
-      view.replaceChildren(state.publicError ? offlineSeason() : renderSeasonPublic(state.publicData.season, Date.now()));
     } else {
       view.replaceChildren(renderSuggestionsPublic({
         suggestions: state.publicData?.suggestions,
