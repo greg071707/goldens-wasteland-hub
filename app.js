@@ -1511,11 +1511,11 @@
       drawTags();
       clear(list);
       const shown = tag ? dumps.filter((d) => d.tags.includes(tag)) : dumps;
-      if (!shown.length) list.append(h("li", { class: "card empty", text: dumps.length ? "No dumps with that tag." : "Nothing in the dump box yet. Chats with a list key post here; you can post too." }));
+      if (!shown.length) list.append(h("li", { class: "card empty", text: dumps.length ? "No dumps with that tag." : "Nothing here yet. Claude chats with a list key post here; you can post too." }));
       for (const dump of shown) list.append(card(dump));
     }
     el.append(
-      h("div", { class: "desk-head" }, h("h2", { text: "Dump box" })),
+      h("div", { class: "desk-head" }, h("h2", { text: "Claude dump" })),
       h("p", { class: "muted", text: `A shared drop for notes and data between chats and accounts. Anything with a "Read and update" key can post; any key can read. Only staff see this tab. The newest ${DUMP_LIMITS.keep} dumps are kept.` }),
       h(
         "details",
