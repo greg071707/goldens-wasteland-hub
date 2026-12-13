@@ -1,0 +1,7 @@
+{
+  "name": "GW Wasteland (Season 4)",
+  "hillMin": -0.0166667,
+  "hillMax": 0.0233333,
+  "defaultRadius": 60000,
+  "atmosphere": "#e0a868"
+}
