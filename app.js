@@ -1867,9 +1867,70 @@
       }
     };
   }
+  var ASSISTANT_KEY = "gwAssistantPair";
+  function readAssistantPair() {
+    try {
+      const [key, port] = (localStorage.getItem(ASSISTANT_KEY) || "").split("@");
+      return key ? { key, port: Number(port) || 8765 } : null;
+    } catch {
+      return null;
+    }
+  }
+  function createAssistantDesk() {
+    const el = h("section", { class: "desk assistant-desk" });
+    const area = h("div", {});
+    let ui = null;
+    let pair = null;
+    function help(unpaired) {
+      const page = `http://127.0.0.1:${pair?.port || 8765}`;
+      return h(
+        "div",
+        {},
+        h("h3", { text: unpaired && pair ? "Pair this browser again" : "Start the assistant on this computer" }),
+        h("p", { class: "muted", text: "The assistant runs on your own computer with your local Nemotron model, so it costs no tokens. This tab is just a window onto it." }),
+        h(
+          "ol",
+          {},
+          h("li", {}, h("a", { href: "assistant/gw_assistant.py", attrs: { download: "gw_assistant.py" }, text: "Download gw_assistant.py" }), " (once). It only needs Python, which macOS already has."),
+          h("li", { text: "Make sure Ollama or LM Studio is running with Nemotron loaded." }),
+          h("li", {}, "In Terminal, go to the folder you want it to work in and start it: ", h("code", { text: "python3 ~/Downloads/gw_assistant.py" })),
+          h("li", { text: "On the page that opens, click “Open on the GW hub”. That pairs this tab with it, and you only do it once per browser." })
+        ),
+        h("p", { class: "muted small", text: "Safari can block websites from talking to programs on your own computer. If this tab stays stuck while the assistant is running, use Chrome or Firefox, or use the assistant's own page." }),
+        h(
+          "div",
+          { class: "row" },
+          h("button", { type: "button", class: "btn", text: "Try again", on: { click: () => start(true) } }),
+          h("a", { class: "btn ghost", href: page, attrs: { target: "_blank", rel: "noopener" }, text: "Open the assistant's own page" })
+        )
+      );
+    }
+    function start(force) {
+      pair = readAssistantPair();
+      if (!window.GWAssistant) {
+        area.replaceChildren(h("p", { class: "card bad", text: "The assistant part of this page didn't load. Reload the page." }));
+        return;
+      }
+      if (!pair) {
+        ui?.stop();
+        ui = null;
+        area.replaceChildren(h("div", { class: "gwa-offline" }, help(false)));
+        return;
+      }
+      if (ui && !force) return ui.refresh();
+      ui?.stop();
+      ui = window.GWAssistant.mount(area, { base: `http://127.0.0.1:${pair.port}`, token: pair.key, pairHelp: help });
+    }
+    el.append(
+      h("div", { class: "desk-head" }, h("h2", { text: "Assistant" })),
+      h("p", { class: "muted", text: "Your own Claude-style helper running on Nemotron on this computer. It reads and edits files and runs commands in the folder you start it in, and asks before it changes anything. Only staff see this tab." }),
+      area
+    );
+    return { el, load: () => start(false), pause: () => ui?.stop() };
+  }
   var TOKEN_KEY = "gwHubToken";
-  var ROUTES = ["season", "season3", "suggestions", "votes", "donate", "keys", "dumps"];
-  var STAFF_ROUTES = ["keys", "dumps"];
+  var ROUTES = ["season", "season3", "suggestions", "votes", "donate", "keys", "dumps", "assistant"];
+  var STAFF_ROUTES = ["keys", "dumps", "assistant"];
   var SIGNED_OUT = "Your staff sign-in ended. Sign in again.";
   var SIGNIN_ERRORS = {
     state: "Sign-in took too long or started in another tab. Try again.",
@@ -1916,6 +1977,7 @@
     keys: null,
     dumps: null,
     polls: null,
+    assistant: null,
     renderId: 0
   };
   var $ = (id) => document.getElementById(id);
@@ -1967,6 +2029,21 @@
       flash(`That Discord account isn't on the staff list (ID ${id}). If it's yours, add ${id} or your Discord username to ADMIN_IDS in the gw-hub Worker settings.`, "warn");
     } else if (hash.startsWith("signin-error=")) {
       flash(SIGNIN_ERRORS[hash.slice(13)] || "Sign-in didn't work. Try again.", "bad");
+    } else if (hash.startsWith("assistant-pair=")) {
+      const value = safeDecode(hash.slice(15));
+      if (/^[\w-]{20,}@\d{2,5}$/.test(value)) {
+        try {
+          localStorage.setItem(ASSISTANT_KEY, value);
+          flash(state.staff || signedIn() ? "This browser is now paired with your assistant." : "Paired with your assistant. Sign in as staff to use the Assistant tab.");
+        } catch {
+          flash("This browser won't let the page save the pairing. Allow site data for this page and try again.", "bad");
+        }
+      } else {
+        flash("That pairing link didn't look right. Click Open on the GW hub on the assistant's page again.", "bad");
+      }
+      state.assistant?.load();
+      goTo("assistant");
+      return true;
     } else if (state.api.localSignIn && hash === state.api.localSignIn) {
       state.api.signIn();
       state.localSignedIn = true;
@@ -1991,6 +2068,8 @@
     state.keys = null;
     state.dumps = null;
     state.polls = null;
+    state.assistant?.pause();
+    state.assistant = null;
     state.publicData = null;
   }
   function authLost() {
@@ -2038,6 +2117,12 @@
     state.polls = createPollsDesk({ api: state.api, onMessage: flash, onAuthLost: authLost });
   }
   function staffView(route) {
+    if (route === "assistant") {
+      state.assistant ||= createAssistantDesk();
+      state.assistant.load();
+      return state.assistant.el;
+    }
+    state.assistant?.pause();
     if (route === "season" || route === "season3") {
       state.editor.showSeason(route === "season3" ? "3" : "4");
       return state.editor.el;
