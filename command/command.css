@@ -1,0 +1,45 @@
+/* Command map: extra styles on top of ../map/map.css */
+.panel.squad{left:14px;right:auto;width:300px}
+.login{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(440px,calc(100% - 24px));background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;backdrop-filter:blur(8px);z-index:5}
+.login h1{margin:0 0 6px;font:800 28px "Saira Condensed",Saira,sans-serif}
+.login form{display:flex;gap:8px;margin:12px 0 6px}
+.login input{flex:1;min-width:0;background:#1b140f;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font:600 24px/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.25em;text-transform:uppercase}
+.login button,.orders button,.selrow button{background:var(--red);color:#fff;border:0;border-radius:8px;padding:8px 14px;font:600 14px Saira,sans-serif;cursor:pointer}
+.err{color:var(--red);min-height:1.2em;margin:4px 0}
+.selrow{display:flex;gap:6px;margin:0 0 8px}
+.selrow button{flex:1;padding:4px 6px;font-size:12px;background:#3a2a1d}
+.units{list-style:none;margin:0 0 8px;padding:0}
+.units .grp{color:var(--mute);font-size:12px;text-transform:uppercase;letter-spacing:.08em;margin:8px 0 2px}
+.units button{all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:grid;grid-template-columns:14px 1fr auto;column-gap:8px;align-items:center;padding:5px 8px;border-radius:8px;border:1px solid transparent}
+.units button:hover,.units button:focus-visible{background:rgba(232,196,138,.12)}
+.units button.sel{border-color:var(--sand);background:rgba(232,196,138,.16)}
+.units .dot{width:12px;height:12px;border-radius:50%;background:var(--ok)}
+.units .dot.off{background:#6b5a48}
+.units .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.units .od{color:var(--mute);font-size:12px}
+.units .hp{grid-column:2/4;height:3px;background:#3a2a1d;border-radius:2px;margin-top:3px;overflow:hidden}
+.units .hp i{display:block;height:100%;background:var(--ok)}
+.units .empty{color:var(--mute);font-size:13px}
+.linkish{all:unset;cursor:pointer;color:var(--sand);text-decoration:underline}
+.orders{position:fixed;left:50%;bottom:30px;transform:translateX(-50%);display:flex;flex-direction:column;gap:6px;align-items:center;max-width:calc(100% - 20px)}
+.orders .views,.orders .cmds{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px;backdrop-filter:blur(6px)}
+.orders .views button{background:#3a2a1d}
+.orders .views button.on{background:var(--sand);color:#1b140f}
+.orders .cmds button{background:#4a2a1d}
+.orders .cmds button.on{background:var(--red)}
+.orders button:disabled{opacity:.45;cursor:default}
+.orders kbd{font:11px ui-monospace,Menlo,monospace;opacity:.7;margin-left:3px}
+.armed{margin:0;background:var(--red);color:#fff;border-radius:8px;padding:4px 12px;font-size:13px}
+.log{position:fixed;right:14px;bottom:30px;width:300px;max-height:30%;overflow:auto;margin:0;padding:0;list-style:none;font-size:13px;pointer-events:none}
+.log li{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 9px;margin-top:4px}
+.log li time{color:var(--mute);margin-right:6px;font-size:12px}
+.box{position:fixed;border:1px solid var(--sand);background:rgba(232,196,138,.12);pointer-events:none;z-index:3}
+@media (max-width:900px){
+  .log{display:none}
+  .orders{bottom:8px}
+  .orders kbd{display:none}
+  .orders button{padding:6px 9px;font-size:13px}
+}
+@media (max-width:700px){
+  .panel.squad{left:10px;right:10px;width:auto;top:96px;bottom:auto;max-height:32%}
+}

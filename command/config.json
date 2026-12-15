@@ -1,0 +1,5 @@
+{
+  "apiUrl": "https://gw-command.brendanyoung717.workers.dev",
+  "pollSeconds": 2,
+  "defaultPlanet": "GWWastelandS4"
+}

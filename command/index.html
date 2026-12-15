@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Golden's Wasteland Command Map</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://*.workers.dev; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="description" content="Command your hired soldiers on Golden's Wasteland from a 3D map: move them, load them into vehicles, send them through stations.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Golden's Wasteland">
+<meta property="og:title" content="Golden's Wasteland Command Map">
+<meta property="og:description" content="Run your squad RTS style: select soldiers, click to send them, load them into vehicles and storm stations in 3D.">
+<meta property="og:image" content="https://greg071707.github.io/goldens-wasteland-hub/map/banner.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#c42a1f">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@600;800&family=Saira:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../map/map.css?v=1">
+<link rel="stylesheet" href="command.css?v=1">
+</head>
+<body>
+<canvas id="view" aria-label="3D command map. Drag to turn, right-drag to pan, scroll or pinch to zoom."></canvas>
+<div id="box" class="box" hidden></div>
+
+<header class="bar">
+  <a class="brand" href="../"><b>Golden's Wasteland</b><span>Command Map</span></a>
+  <nav aria-label="Golden's Wasteland sites">
+    <a href="../">Season 4</a>
+    <a href="../map/">Live Map</a>
+    <a href="https://greg071707.github.io/goldens-wasteland-component-trade/">Component Trade</a>
+    <a href="https://greg071707.github.io/goldens-blueprint-optimizer/">Blueprint Optimizer</a>
+  </nav>
+</header>
+
+<section class="login" id="login" hidden>
+  <h1>Command your squad</h1>
+  <p>In game, type <code>!npc link</code>. You get a 6 letter code that only you can see. Type it here.</p>
+  <form id="login-form" autocomplete="off">
+    <input id="code" maxlength="6" placeholder="ABC234" aria-label="Link code" autocapitalize="characters" spellcheck="false">
+    <button type="submit">Link</button>
+  </form>
+  <p class="err" id="login-err" role="alert"></p>
+  <p class="hint">Your soldiers only take orders while you're in the game. The map shows your soldiers, your own and your faction's vehicles and bases, and only what you or your soldiers can see. <code>!npc unlink</code> signs every browser out.</p>
+</section>
+
+<aside class="panel squad" id="panel">
+  <button class="toggle" id="toggle" aria-expanded="true" aria-controls="panel-body">Squad <span id="count">0</span></button>
+  <div id="panel-body">
+    <p class="status" id="status" role="status">Connecting…</p>
+    <div class="selrow">
+      <button id="sel-all">Select all</button>
+      <button id="sel-foot">On foot</button>
+      <button id="sel-none">None</button>
+    </div>
+    <ul class="units" id="units"></ul>
+    <label class="row"><input type="checkbox" id="labels" checked> Name tags</label>
+    <label class="row"><input type="checkbox" id="xray"> See through walls</label>
+    <label class="row">Cut-away <input type="range" id="cut" min="-20" max="121" step="1" value="121" title="Hide blocks higher than this many metres above the view centre, to look inside bases"> <output id="cut-out">off</output></label>
+    <p class="hint"><button class="linkish" id="logout">Sign out</button></p>
+  </div>
+</aside>
+
+<div class="orders" id="orders" role="toolbar" aria-label="Orders">
+  <div class="views">
+    <button id="v-local" class="on" title="Close-up 3D view round your squad">Close-up</button>
+    <button id="v-planet" title="Whole planet">Planet</button>
+    <button id="v-focus" title="Centre the close-up on the selected soldiers">Centre</button>
+  </div>
+  <div class="cmds">
+    <button data-mode="move" title="Then click the ground or a floor (right-click does it in one go)">Move <kbd>M</kbd></button>
+    <button data-mode="attackmove" title="Move and fight anything hostile on the way">Attack-move <kbd>A</kbd></button>
+    <button data-mode="embark" title="Then click your vehicle: they walk to it and take the seats">Board <kbd>B</kbd></button>
+    <button data-now="disembark" title="Seated soldiers get out round their vehicle">Get out <kbd>G</kbd></button>
+    <button data-mode="attack" title="Then click an enemy or an enemy block">Attack <kbd>T</kbd></button>
+    <button data-now="hold" title="Stay where they are">Hold <kbd>H</kbd></button>
+    <button data-now="follow" title="Follow you in game">Follow me <kbd>F</kbd></button>
+    <button data-now="recall" title="Drop everything and come to you">Recall</button>
+    <button data-now="dig" title="Dig foxholes where they stand">Dig in</button>
+    <button data-now="weld" title="Weld your unfinished blocks near them">Weld</button>
+    <button data-now="hostile" title="Hunt enemies nearby">Hunt</button>
+    <button data-now="defensive" title="Only shoot back">Defensive</button>
+  </div>
+  <p class="armed" id="armed" hidden></p>
+</div>
+
+<ol class="log" id="log" aria-live="polite"></ol>
+
+<p class="help" id="help">Click a soldier to select · Shift-drag to box select · right-click to send · drag to turn · right-drag to pan</p>
+
+<script type="module" src="command.js?v=1"></script>
+</body>
+</html>
