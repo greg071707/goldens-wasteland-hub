@@ -38,9 +38,10 @@ import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 MAX_TOOL_OUTPUT = 12000       # characters of a tool result sent back to the model
-MAX_HISTORY_CHARS = 60000     # rough context budget before old turns get trimmed
+MAX_HISTORY_CHARS = 60000     # rough context budget before old turns get trimmed (set from --context)
+MAX_NOTES_CHARS = 5000        # NOTES.md beyond this is left for the model to read with read_knowledge
 MAX_STEPS = 25                # tool calls per request before it stops and asks you
 
 KNOWN_SERVERS = [
@@ -89,11 +90,15 @@ def find_server(base_url, model):
 
 
 class Model:
-    def __init__(self, base, name, temperature=0.3):
+    def __init__(self, base, name, temperature=0.3, ollama=False, context=0):
         self.base, self.name, self.temperature = base, name, temperature
         self.native_tools = True   # flips to False if the server/model can't do tool calls
+        self.ollama = ollama       # use Ollama's own /api/chat, which lets us set the context size
+        self.context = context     # tokens; 0 = server default
 
     def chat(self, messages, tools):
+        if self.ollama:
+            return self.chat_ollama(messages, tools)
         payload = {"model": self.name, "messages": messages, "temperature": self.temperature,
                    "stream": False}
         if self.native_tools:
@@ -107,6 +112,46 @@ class Model:
                 return self.chat(messages, tools)
             raise RuntimeError(f"Model server error {e.code}: {body[:400]}")
         msg = out["choices"][0]["message"]
+        return msg
+
+    def chat_ollama(self, messages, tools):
+        root = re.sub(r"/v1/?$", "", self.base)
+        msgs = []
+        for m in messages:
+            m = dict(m)
+            if m.get("tool_calls"):
+                calls = []
+                for c in m["tool_calls"]:
+                    fn = dict(c.get("function", {}))
+                    if isinstance(fn.get("arguments"), str):
+                        try:
+                            fn["arguments"] = json.loads(fn["arguments"] or "{}")
+                        except json.JSONDecodeError:
+                            fn["arguments"] = {}
+                    calls.append({"function": fn})
+                m["tool_calls"] = calls
+            m.pop("tool_call_id", None)
+            msgs.append(m)
+        payload = {"model": self.name, "messages": msgs, "stream": False,
+                   "options": {"temperature": self.temperature}}
+        if self.context:
+            payload["options"]["num_ctx"] = self.context
+        if self.native_tools:
+            payload["tools"] = tools
+        try:
+            out = http_json(root + "/api/chat", payload)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")
+            if self.native_tools and e.code in (400, 422, 500) and "tool" in body.lower():
+                self.native_tools = False
+                return self.chat_ollama(messages, tools)
+            raise RuntimeError(f"Ollama error {e.code}: {body[:400]}")
+        msg = dict(out.get("message") or {})
+        if msg.get("thinking"):
+            msg["reasoning_content"] = msg.pop("thinking")
+        for i, c in enumerate(msg.get("tool_calls") or []):
+            c.setdefault("id", f"call_{int(time.time() * 1000)}_{i}")
+            c.setdefault("type", "function")
         return msg
 
 
@@ -136,6 +181,13 @@ TOOLS_SPEC = [
     ("run_command", "Run a shell command in the work folder and return its output. Asks the user first.",
      {"command": ("string", "The command line to run"),
       "timeout": ("integer", "Seconds before it is stopped (default 120)")}, ["command"]),
+    ("search_knowledge", "Search the knowledge base (notes about Golden's Wasteland: the server, plugins, mods, "
+                         "websites, rules, past incidents). Returns matching lines with their file names. "
+                         "Use this before answering questions about the server or Greg's projects.",
+     {"query": ("string", "Words to look for, e.g. 'offline protection' or 'mod.io id'")}, ["query"]),
+    ("read_knowledge", "Read one knowledge base file by name (from the knowledge index or search results).",
+     {"name": ("string", "File name, e.g. 'plugins-status.md'"),
+      "start_line": ("integer", "First line to read (optional)")}, ["name"]),
     ("remember", "Save a short note that will be shown to you in every future chat "
                  "(preferences, facts about the user's server or projects).",
      {"note": ("string", "The note to save")}, ["note"]),
@@ -166,9 +218,73 @@ NEEDS_APPROVAL = {"write_file", "edit_file", "run_command"}
 
 
 class Tools:
-    def __init__(self, root, notes_path):
+    def __init__(self, root, notes_path, knowledge_dir=None):
         self.root = os.path.abspath(os.path.expanduser(root))
         self.notes_path = notes_path
+        self.kdir = knowledge_dir or os.path.join(os.path.dirname(notes_path), "knowledge")
+
+    def knowledge_files(self):
+        """[(name, description)] for every .md file in the knowledge folder, plus NOTES.md."""
+        out = []
+        if os.path.isdir(self.kdir):
+            for f in sorted(os.listdir(self.kdir)):
+                if not f.endswith(".md"):
+                    continue
+                title, desc = f, ""
+                try:
+                    with open(os.path.join(self.kdir, f), encoding="utf-8", errors="replace") as fh:
+                        for line in fh.readlines()[:6]:
+                            if line.startswith("# ") and title == f:
+                                title = line[2:].strip()
+                            elif line.lower().startswith("description:"):
+                                desc = line.split(":", 1)[1].strip()
+                except OSError:
+                    continue
+                out.append((f, desc or title))
+        return out
+
+    def _kpath(self, name):
+        name = os.path.basename(str(name or "").strip())
+        if name.upper() in ("NOTES", "NOTES.MD"):
+            return self.notes_path
+        if not name.endswith(".md"):
+            name += ".md"
+        return os.path.join(self.kdir, name)
+
+    def search_knowledge(self, query):
+        words = [w for w in re.findall(r"[\w.'-]+", str(query).lower()) if len(w) > 1]
+        if not words:
+            return "ERROR: give some words to search for."
+        files = [self.notes_path] + [os.path.join(self.kdir, f) for f, _ in self.knowledge_files()]
+        scored = []
+        for path in files:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    lines = fh.read().splitlines()
+            except OSError:
+                continue
+            for n, line in enumerate(lines, 1):
+                low = line.lower()
+                score = sum(1 for w in words if w in low)
+                if score:
+                    scored.append((score, os.path.basename(path), n, line.strip()))
+        if not scored:
+            return "No matches. Try other words, or read_knowledge a file from the index."
+        need = max(1, (len(words) + 1) // 2)
+        best = sorted([x for x in scored if x[0] >= need] or scored, key=lambda x: -x[0])[:25]
+        return "\n".join(f"{f}:{n}: {t[:300]}" for _, f, n, t in best)
+
+    def read_knowledge(self, name, start_line=None):
+        p = self._kpath(name)
+        if not os.path.exists(p):
+            names = ", ".join(f for f, _ in self.knowledge_files())
+            return f"ERROR: no knowledge file '{name}'. Files: {names}"
+        with open(p, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+        s = max(1, int(start_line or 1))
+        body = "".join(lines[s - 1:s - 1 + 200])
+        more = f"\n(more: read_knowledge with start_line={s + 200})" if len(lines) > s - 1 + 200 else ""
+        return f"{os.path.basename(p)} lines {s}-{min(len(lines), s + 199)} of {len(lines)}\n{body}{more}"
 
     def _p(self, path):
         path = os.path.expanduser(path or ".")
@@ -304,8 +420,14 @@ How to work:
 - Use Markdown: short paragraphs, bullet lists, and ``` code blocks for code.
 - If the request is unclear, ask one short question instead of guessing.
 - Use remember to save lasting facts or preferences the user tells you.
+- For anything about Golden's Wasteland (the server, plugins, mods, websites, rules, history), look it up with
+  search_knowledge or read_knowledge first. Say "I don't know" rather than guess. The notes are a snapshot and can be
+  out of date; say how old a fact is when it matters.
 {tool_text}
-Notes saved from earlier chats:
+Knowledge base files (read with read_knowledge):
+{kindex}
+
+Notes (NOTES.md):
 {notes}
 """
 
@@ -372,17 +494,22 @@ class Agent:
                 notes = f.read().strip() or "(none yet)"
         except FileNotFoundError:
             notes = "(none yet)"
+        if len(notes) > MAX_NOTES_CHARS:
+            notes = notes[:MAX_NOTES_CHARS] + "\n...(NOTES.md continues: read_knowledge('NOTES.md', start_line=...))"
+        kindex = "\n".join(f"- {f}: {d}" for f, d in self.tools.knowledge_files()) or "(none)"
         tool_text = "" if self.model.native_tools else TEXT_TOOL_HELP.format(tools=tools_as_text())
         return {"role": "system", "content": SYSTEM_PROMPT.format(
             user=os.environ.get("USER", "the user"), root=self.tools.root, os=sys.platform,
-            tool_text=tool_text, notes=notes)}
+            tool_text=tool_text, notes=notes, kindex=kindex)}
 
     def trimmed(self):
         """Keep the conversation inside the model's context: shorten old tool results first."""
         msgs = [dict(m) for m in self.chat.messages]
+        system = self.system_message()
+        budget = max(8000, MAX_HISTORY_CHARS - len(system["content"]))
         total = sum(len(str(m.get("content") or "")) for m in msgs)
         i = 0
-        while total > MAX_HISTORY_CHARS and i < len(msgs) - 6:
+        while total > budget and i < len(msgs) - 6:
             m = msgs[i]
             c = str(m.get("content") or "")
             if m["role"] == "tool" or (m["role"] == "user" and c.startswith("[tool result")):
@@ -390,11 +517,11 @@ class Agent:
                     m["content"] = c[:300] + "\n...(older result trimmed)"
                     total -= len(c) - len(m["content"])
             i += 1
-        while total > MAX_HISTORY_CHARS and len(msgs) > 6:   # still too long: drop oldest turns
+        while total > budget and len(msgs) > 6:   # still too long: drop oldest turns
             total -= len(str(msgs.pop(0).get("content") or ""))
             while msgs and msgs[0]["role"] != "user":         # never start on a dangling tool result
                 total -= len(str(msgs.pop(0).get("content") or ""))
-        return [self.system_message()] + msgs
+        return [system] + msgs
 
     def describe(self, name, args):
         if name == "run_command":
@@ -861,6 +988,8 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true", help="don't open the browser automatically")
     ap.add_argument("--auto", action="store_true", help="don't ask before writing files or running commands")
+    ap.add_argument("--context", type=int, default=16384,
+                    help="context size in tokens (Ollama only; default 16384, 0 = Ollama's own setting)")
     ap.add_argument("--text-tools", action="store_true",
                     help="use text tool calls (try this if the model ignores tools)")
     ap.add_argument("--hub", default=DEFAULT_HUB,
@@ -872,7 +1001,12 @@ def main():
     if not os.path.isdir(folder):
         raise SystemExit(f"Folder not found: {folder}")
     base, name, server = find_server(a.url, a.model)
-    model = Model(base, name)
+    global MAX_HISTORY_CHARS
+    if server == "Ollama" and a.context:
+        MAX_HISTORY_CHARS = int(a.context * 2.8)
+    elif server == "Ollama":
+        MAX_HISTORY_CHARS = 9000
+    model = Model(base, name, ollama=(server == "Ollama"), context=a.context if server == "Ollama" else 0)
     if a.text_tools:
         model.native_tools = False
     tools = Tools(folder, os.path.join(home, "NOTES.md"))
@@ -901,11 +1035,14 @@ UI_JS = r"""/* GW Assistant chat UI. Shared by the local app page and the staff-
     edit_file: (a) => `Edited ${a.path}`,
     run_command: (a) => `Ran ${short(a.command, 70)}`,
     remember: () => "Saved a note",
+    search_knowledge: (a) => `Looked up “${a.query}” in the GW notes`,
+    read_knowledge: (a) => `Read the GW notes: ${a.name}`,
   };
   const STARTERS = [
     "What's in this folder? Give me a quick tour.",
     "Find where the chat commands are registered and list them.",
     "Check the XML files here for mistakes.",
+    "What plugins are built but not installed yet?",
     "Explain this error and fix it: ",
   ];
 

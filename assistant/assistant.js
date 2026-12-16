@@ -12,11 +12,14 @@
     edit_file: (a) => `Edited ${a.path}`,
     run_command: (a) => `Ran ${short(a.command, 70)}`,
     remember: () => "Saved a note",
+    search_knowledge: (a) => `Looked up “${a.query}” in the GW notes`,
+    read_knowledge: (a) => `Read the GW notes: ${a.name}`,
   };
   const STARTERS = [
     "What's in this folder? Give me a quick tour.",
     "Find where the chat commands are registered and list them.",
     "Check the XML files here for mistakes.",
+    "What plugins are built but not installed yet?",
     "Explain this error and fix it: ",
   ];
 
