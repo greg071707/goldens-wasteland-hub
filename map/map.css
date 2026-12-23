@@ -27,17 +27,30 @@ select{width:100%;margin:0 0 8px;background:#1b140f;color:var(--ink);border:1px 
 .players{list-style:none;margin:0 0 10px;padding:0}
 .players li button{all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:grid;grid-template-columns:12px 1fr;column-gap:8px;align-items:center;padding:6px 8px;border-radius:8px}
 .players li button:hover,.players li button:focus-visible{background:rgba(232,196,138,.12)}
-.players .dot{width:12px;height:12px;border-radius:50%}
+.players .ico{width:12px;height:12px}
 .players .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .players .nm small{color:var(--mute);margin-left:4px}
 .players .alt{grid-column:2;color:var(--mute);font-size:12px;line-height:1.2}
 .players .empty{color:var(--mute);font-size:13px;padding:4px 0}
+.layer{border-top:1px solid var(--line);padding:2px 0}
+.layer summary{display:flex;align-items:center;gap:8px;min-height:36px;cursor:pointer;font-weight:600;list-style:none}
+.layer summary::-webkit-details-marker{display:none}
+.layer summary::before{content:"";flex:none;border:5px solid transparent;border-left-color:var(--mute);border-right:0;transition:transform .12s}
+.layer[open]>summary::before{transform:rotate(90deg)}
+.layer summary:focus-visible{outline:2px solid var(--sand);border-radius:6px}
+.layer summary b{color:var(--mute);font-weight:500;font-size:13px;font-variant-numeric:tabular-nums}
+.layer summary input{margin-left:auto;width:18px;height:18px;accent-color:var(--red);cursor:pointer}
+.ico{flex:none;width:12px;height:12px;background:var(--sand)}
+.ico.player{border-radius:50%}
+.ico.nest{background:#c77dff;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
+.ico.landmark{background:#cfd6c4;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
+@media (prefers-reduced-motion:reduce){.layer summary::before{transition:none}}
 .hint{color:var(--mute);font-size:13px;margin:0 0 10px}
 .row{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute);margin:6px 0}
 .row input[type=range]{flex:1;accent-color:var(--red)}
 .row input[type=checkbox]{accent-color:var(--red)}
 .gps{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;max-width:calc(100% - 20px)}
-.gps span{color:var(--mute);font-size:13px}
+.gps span{color:var(--mute);font-size:13px;overflow-wrap:anywhere}
 .gps button{background:var(--red);color:#fff;border:0;border-radius:6px;padding:4px 10px;font:600 13px Saira,sans-serif;cursor:pointer}
 .gps #gps-close{background:transparent;color:var(--mute);font-size:18px;padding:0 4px}
 .help{position:fixed;left:16px;bottom:10px;margin:0;color:var(--mute);font-size:12px;pointer-events:none;text-shadow:0 1px 2px #000}

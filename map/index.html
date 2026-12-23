@@ -5,21 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Golden's Wasteland Live Map</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://*.workers.dev; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'none'">
-<meta name="description" content="3D live map of the Golden's Wasteland planet with players shown where they are.">
+<meta name="description" content="3D live map of the Golden's Wasteland planet: players, stations, bug nests and landmarks.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Golden's Wasteland">
 <meta property="og:title" content="Golden's Wasteland Live Map">
-<meta property="og:description" content="Spin the wasteland planet in 3D and see who's out there.">
+<meta property="og:description" content="Spin the wasteland planet in 3D: players, stations, bug nests and landmarks.">
 <meta property="og:image" content="https://greg071707.github.io/goldens-wasteland-hub/map/banner.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Golden's Wasteland Live Map">
-<meta name="twitter:description" content="Spin the wasteland planet in 3D and see who's out there.">
+<meta name="twitter:description" content="Spin the wasteland planet in 3D: players, stations, bug nests and landmarks.">
 <meta name="twitter:image" content="https://greg071707.github.io/goldens-wasteland-hub/map/banner.png">
 <meta name="theme-color" content="#c42a1f">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@600;800&family=Saira:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="map.css?v=1">
+<link rel="stylesheet" href="map.css?v=2">
 </head>
 <body>
 <canvas id="view" aria-label="3D view of the planet. Drag to spin, scroll or pinch to zoom."></canvas>
@@ -36,27 +36,44 @@
 </header>
 
 <aside class="panel" id="panel">
-  <button class="toggle" id="toggle" aria-expanded="true" aria-controls="panel-body">Players <span id="count">0</span></button>
+  <button class="toggle" id="toggle" aria-expanded="true" aria-controls="panel-body">On the map <span id="count" title="Players, stations and nests on the map">0</span></button>
   <div id="panel-body">
     <p class="status" id="status" role="status">Loading the planet…</p>
     <select id="planet" aria-label="Planet" hidden></select>
-    <ul class="players" id="players"></ul>
-    <p class="hint">Got hired soldiers? Run them RTS style on the <a href="../command/">Command Map</a> (type <code>!npc link</code> in game).</p>
-    <p class="hint" id="optin">Want to be on the map? Type <code>!map show</code> in game. <code>!map hide</code> takes you off again.</p>
+
+    <details class="layer" open>
+      <summary><i class="ico player" aria-hidden="true"></i>Players <b id="n-players">0</b><input type="checkbox" id="show-players" aria-label="Show players on the planet" checked></summary>
+      <ul class="players" id="players"></ul>
+      <p class="hint" id="optin">Want to be on the map? Type <code>!map show</code> in game. <code>!map hide</code> takes you off again.</p>
+    </details>
+    <details class="layer" open>
+      <summary><i class="ico station" aria-hidden="true"></i>Stations <b id="n-station">0</b><input type="checkbox" id="show-station" aria-label="Show stations on the planet" checked></summary>
+      <ul class="players" id="list-station"></ul>
+    </details>
+    <details class="layer" open>
+      <summary><i class="ico nest" aria-hidden="true"></i>Bug nests <b id="n-nest">0</b><input type="checkbox" id="show-nest" aria-label="Show bug nests on the planet" checked></summary>
+      <ul class="players" id="list-nest"></ul>
+    </details>
+    <details class="layer">
+      <summary><i class="ico landmark" aria-hidden="true"></i>Landmarks <b id="n-landmark">0</b><input type="checkbox" id="show-landmark" aria-label="Show landmarks on the planet" checked></summary>
+      <ul class="players" id="list-landmark"></ul>
+    </details>
+
     <label class="row">Terrain height <input type="range" id="exag" min="1" max="6" step="0.5" value="3"> <output id="exag-out">3×</output></label>
     <label class="row"><input type="checkbox" id="labels" checked> Name tags</label>
+    <p class="hint">Got hired soldiers? Run them RTS style on the <a href="../command/">Command Map</a> (type <code>!npc link</code> in game).</p>
   </div>
 </aside>
 
 <div class="gps" id="gps" hidden>
-  <span>Clicked spot</span>
+  <span id="gps-name">Clicked spot</span>
   <code id="gps-text"></code>
   <button id="gps-copy">Copy GPS</button>
   <button id="gps-close" aria-label="Close">×</button>
 </div>
 
-<p class="help">Drag to spin · scroll or pinch to zoom · click the ground for a GPS</p>
+<p class="help">Drag to spin · scroll or pinch to zoom · click the ground or a marker for a GPS</p>
 
-<script type="module" src="map.js?v=1"></script>
+<script type="module" src="map.js?v=2"></script>
 </body>
 </html>
