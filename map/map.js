@@ -1,4 +1,4 @@
-// Golden's Wasteland live map: 3D planet from the planet mod's own heightmaps, players from the GwLiveMap feed.
+// Golden's Wasteland live map: 3D planet from the planet mod's own heightmaps, players, stations and nests from the GwLiveMap feed.
 import * as THREE from './vendor/three-bundle.min.js';
 
 const FACES = ['front', 'back', 'left', 'right', 'up', 'down'];
@@ -57,7 +57,8 @@ const state = {
   meta: null, gen: null, faces: null, N: 0,   // faces[f] = Float32Array heights 0..1, (N+1)^2
   rMin: 0, rMax: 0, center: new THREE.Vector3(), centerKnown: false,
   exag: 3, labels: true, live: null, lastOk: 0, error: '',
-  planets: [], players: new Map(), meshes: [],
+  planets: [], players: new Map(), meshes: [], pins: new Map(),
+  show: { players: true, station: true, nest: true, landmark: true },
 };
 
 function heightAt(dir) {
@@ -75,14 +76,18 @@ const dispR = (rm) => { const mid = (state.rMin + state.rMax) / 2; return (mid +
 const surfaceDisp = (dir) => dispR(realR(heightAt(dir)));
 
 // ---------- planet loading ----------
-async function loadHeights(url) {
+// seaH: height value of sea level. Pixels marked as sea (blue channel) are lifted to it, so the sea reads as flat water.
+async function loadHeights(url, seaH) {
   const img = await (await fetch(url)).blob();
   const bmp = await createImageBitmap(img, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
   const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
   const px = g.getImageData(0, 0, c.width, c.height).data;
   const out = new Float32Array(c.width * c.height);
-  for (let i = 0; i < out.length; i++) out[i] = (px[i * 4] * 256 + px[i * 4 + 1]) / 65535;
+  for (let i = 0; i < out.length; i++) {
+    const h = (px[i * 4] * 256 + px[i * 4 + 1]) / 65535;
+    out[i] = px[i * 4 + 2] > 127 ? Math.max(h, seaH) : h;
+  }
   return { size: c.width, data: out };
 }
 
@@ -95,7 +100,7 @@ async function loadPlanet(gen, feedPlanet) {
   clearPlanet();
   state.gen = gen;
   let meta = null;
-  try { const r = await fetch(`planets/${encodeURIComponent(gen)}/meta.json`); if (r.ok) meta = await r.json(); } catch {}
+  try { const r = await fetch(`planets/${encodeURIComponent(gen)}/meta.json`, { cache: 'no-cache' }); if (r.ok) meta = await r.json(); } catch {}
   state.meta = meta;
   const R = feedPlanet ? (feedPlanet.rAvg || (feedPlanet.rMin + feedPlanet.rMax) / 2) : (meta ? meta.defaultRadius : 60000);
   state.rMin = feedPlanet ? feedPlanet.rMin : R * (1 + (meta ? meta.hillMin : -0.015));
@@ -107,11 +112,14 @@ async function loadPlanet(gen, feedPlanet) {
   } else {
     const loader = new THREE.TextureLoader();
     const segs = (Math.min(innerWidth, innerHeight) < 700 || navigator.hardwareConcurrency <= 4) ? 128 : 256;
-    const heights = await Promise.all(FACES.map((f) => loadHeights(`planets/${gen}/${f}_h.png`)));
+    const v = meta.version ? `?v=${encodeURIComponent(meta.version)}` : '';
+    const seaH = -meta.hillMin / (meta.hillMax - meta.hillMin);
+    const big = meta.tex2k && innerWidth * devicePixelRatio >= 1400 && renderer.capabilities.maxTextureSize >= 4096;
+    const heights = await Promise.all(FACES.map((f) => loadHeights(`planets/${gen}/${f}_h.png${v}`, seaH)));
     state.N = heights[0].size - 1;
     state.faces = heights.map((h) => h.data);
     await Promise.all(FACES.map(async (name, f) => {
-      const tex = await loader.loadAsync(`planets/${gen}/${name}.jpg`);
+      const tex = await loader.loadAsync(`planets/${gen}/${name}${big ? '_2k' : ''}.jpg${v}`);
       tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false;
       tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
       const geo = buildFace(f, segs);
@@ -120,6 +128,7 @@ async function loadPlanet(gen, feedPlanet) {
       planetGroup.add(mesh); state.meshes.push(mesh);
     }));
   }
+  await loadLandmarks(gen, meta);
   buildSky(R / 1000, meta && meta.atmosphere);
   const top = state.rMax / 1000;
   if (!camera.userData.placed) {
@@ -227,6 +236,7 @@ function onResize() {
   renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
   pxScale = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / h;
   for (const p of state.players.values()) sizeMarker(p);
+  for (const p of state.pins.values()) sizePin(p);
 }
 function sizeMarker(p) {
   p.dot.scale.set(22 * pxScale, 22 * pxScale, 1);
@@ -251,9 +261,10 @@ function upsertPlayer(pl) {
   const text = pl.tag ? `[${pl.tag}] ${pl.name}` : pl.name;
   if (!p) {
     const dot = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(color), sizeAttenuation: false, depthTest: true }));
+    dot.renderOrder = 8;
     const { t, aspect } = labelTexture(text, color);
     const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, sizeAttenuation: false, depthTest: true }));
-    label.center.set(0.5, -0.55);
+    label.center.set(0.5, -0.55); label.renderOrder = 9;
     const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
     const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.7 }));
     const g = new THREE.Group(); g.add(line);
@@ -295,7 +306,7 @@ function removeMissing() {
 function renderList() {
   const ul = $('players'); ul.replaceChildren();
   const list = [...state.players.values()].sort((a, b) => a.data.name.localeCompare(b.data.name));
-  $('count').textContent = list.length;
+  $('n-players').textContent = list.length; countAll();
   if (!list.length) {
     const li = document.createElement('li'); li.className = 'empty';
     li.textContent = state.live ? 'Nobody on the map right now.' : 'Players show here once the live feed is on.';
@@ -303,16 +314,132 @@ function renderList() {
   }
   for (const p of list) {
     const li = document.createElement('li'), b = document.createElement('button');
-    const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = p.color;
+    const dot = document.createElement('span'); dot.className = 'ico player'; dot.style.background = p.color;
     const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = p.data.name;
     if (p.data.tag) { const s = document.createElement('small'); s.textContent = `[${p.data.tag}]`; nm.append(s); }
     const alt = document.createElement('span'); alt.className = 'alt';
     alt.textContent = (p.data.ride ? 'in a vehicle · ' : '') + (p.alt > 50 ? `${fmt.format(p.alt)} m up` : 'on the ground');
     b.append(dot, nm, alt); b.title = 'Fly to ' + p.data.name;
-    b.addEventListener('click', () => flyTo(p.to));
+    b.addEventListener('click', () => { showLayer('players', true); flyTo(p.to); });
     li.append(b); ul.append(li);
   }
 }
+
+// ---------- stations, nests, landmarks: things that stand still ----------
+const PIN = {
+  station: { order: 6, color: (d) => colorFor(d.tag), px: 24, labelFrom: 1.9 },
+  nest: { order: 4, color: () => '#c77dff', px: 24, labelFrom: 1.9 },
+  landmark: { order: 2, color: () => '#cfd6c4', px: 13, labelFrom: 2.6 },
+};
+const iconCache = new Map();
+function pinIcon(kind, color) {
+  const key = kind + color;
+  if (iconCache.has(key)) return iconCache.get(key);
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const poly = (pts) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); };
+  g.lineJoin = 'round'; g.lineWidth = 7; g.strokeStyle = 'rgba(12,8,6,.85)'; g.fillStyle = color;
+  if (kind === 'station') {
+    // A little fort: walls with battlements and a gate.
+    poly([[10, 54], [10, 14], [20, 14], [20, 23], [27, 23], [27, 14], [37, 14], [37, 23], [44, 23], [44, 14], [54, 14], [54, 54]]);
+    g.stroke(); g.fill(); g.fillStyle = 'rgba(12,8,6,.85)'; g.fillRect(26, 38, 12, 16);
+  } else if (kind === 'nest') {
+    poly([[18, 6], [46, 6], [60, 32], [46, 58], [18, 58], [4, 32]]); g.stroke(); g.fill();
+    // Spider: body, head, eight legs.
+    g.strokeStyle = g.fillStyle = '#1a0f22'; g.lineWidth = 3.5;
+    for (const m of [-1, 1]) for (const [y0, y1, y2] of [[27, 15, 21], [30, 23, 31], [34, 38, 44], [37, 45, 53]]) {
+      g.beginPath(); g.moveTo(32, y0); g.lineTo(32 + m * 11, y1); g.lineTo(32 + m * 18, y2); g.stroke();
+    }
+    g.beginPath(); g.ellipse(32, 37, 7.5, 9.5, 0, 0, 7); g.fill(); g.beginPath(); g.arc(32, 25, 5, 0, 7); g.fill();
+  } else { poly([[32, 8], [56, 32], [32, 56], [8, 32]]); g.lineWidth = 10; g.stroke(); g.fill(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; iconCache.set(key, t); return t;
+}
+function sizePin(p) {
+  const px = PIN[p.kind].px;
+  p.icon.scale.set(px * pxScale, px * pxScale, 1);
+  if (p.label) p.label.scale.set((p.kind === 'landmark' ? 20 : 24) * p.aspect * pxScale, (p.kind === 'landmark' ? 20 : 24) * pxScale, 1);
+}
+function dropPin(p) {
+  markerGroup.remove(p.g); p.icon.material.dispose();
+  if (p.label) { p.label.material.map.dispose(); p.label.material.dispose(); }
+}
+// Puts the pins of one kind on the planet and removes the ones that are gone. dir: direction from the planet centre.
+function setPins(kind, items) {
+  const keep = new Set();
+  for (const it of items) {
+    const key = kind + ':' + it.id, sig = it.text + '|' + it.color;
+    keep.add(key);
+    let p = state.pins.get(key);
+    if (p && p.sig !== sig) { dropPin(p); state.pins.delete(key); p = null; }
+    if (!p) {
+      const icon = new THREE.Sprite(new THREE.SpriteMaterial({ map: pinIcon(kind, it.color), sizeAttenuation: false, depthTest: false }));
+      icon.renderOrder = PIN[kind].order;
+      const g = new THREE.Group(); g.add(icon); markerGroup.add(g);
+      p = { key, kind, sig, g, icon, label: null, aspect: 1, base: new THREE.Vector3() };
+      state.pins.set(key, p); sizePin(p);
+    }
+    Object.assign(p, { dir: it.dir, alt: it.alt || 0, text: it.text, color: it.color, sub: it.sub, gps: it.gps });
+    placePin(p);
+  }
+  for (const [key, p] of state.pins) if (p.kind === kind && !keep.has(key)) { dropPin(p); state.pins.delete(key); }
+  renderPinList(kind);
+}
+function placePin(p) { p.base.copy(p.dir).multiplyScalar(surfaceDisp(p.dir) + p.alt / 1000); }
+
+const plural = (n, w) => `${fmt.format(n)} ${w}${n === 1 ? '' : 's'}`;
+const dayWord = (n) => (Number.isFinite(n) ? plural(n, 'day') : '3 days');
+function emptyText(kind) {
+  if (kind === 'landmark') return 'No landmarks for this planet.';
+  const d = state.live || {};
+  if (kind === 'station') return `A station shows up here once it has stood for ${dayWord(d.stationDays)}.`;
+  return `A bug nest shows up here once it has stood for ${dayWord(d.nestDays)}.`;
+}
+// The number on the panel: everything live, not the landmarks.
+function countAll() { $('count').textContent = ['players', 'station', 'nest'].reduce((a, k) => a + Number($('n-' + k).textContent), 0); }
+function renderPinList(kind) {
+  const list = [...state.pins.values()].filter((p) => p.kind === kind).sort((a, b) => a.text.localeCompare(b.text, 'en', { numeric: true }));
+  $('n-' + kind).textContent = list.length; countAll();
+  const sig = list.map((p) => `${p.key}|${p.text}|${p.color}|${p.sub || ''}`).join('\n') || emptyText(kind);
+  const ul = $('list-' + kind);
+  if (ul.dataset.sig === sig) return; // nothing new: keep the reader's scroll place and focus
+  ul.dataset.sig = sig; ul.replaceChildren();
+  if (!list.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = emptyText(kind); ul.append(li); return; }
+  for (const p of list) {
+    const li = document.createElement('li'), b = document.createElement('button'), i = document.createElement('i'), nm = document.createElement('span');
+    i.className = 'ico ' + kind; if (kind === 'station') i.style.background = p.color;
+    nm.className = 'nm'; nm.textContent = p.text; b.append(i, nm);
+    if (p.sub) { const s = document.createElement('span'); s.className = 'alt'; s.textContent = p.sub; b.append(s); }
+    b.title = 'Fly to ' + p.text;
+    b.addEventListener('click', () => { const q = state.pins.get(p.key); if (!q) return; showLayer(kind, true); flyTo(q.base); showGps(q.text, q.gps()); });
+    li.append(b); ul.append(li);
+  }
+}
+async function loadLandmarks(gen, meta) {
+  let marks = [];
+  if (meta) try { const r = await fetch(`planets/${encodeURIComponent(gen)}/landmarks.json?v=${encodeURIComponent(meta.version || '')}`); if (r.ok) marks = await r.json(); } catch {}
+  if (state.gen !== gen) return;
+  setPins('landmark', marks.map((m, i) => {
+    const dir = new THREE.Vector3(...m.d).normalize();
+    return { id: i, dir, text: m.name, color: PIN.landmark.color(), sub: '', gps: () => dir.clone().multiplyScalar(realR(heightAt(dir))).add(state.center) };
+  }));
+}
+function feedPins(kind, items, fp) {
+  if (!fp) return setPins(kind, []);
+  const out = [], seen = new Set();
+  for (const it of Array.isArray(items) ? items : []) {
+    if (!it || ![it.x, it.y, it.z].every(Number.isFinite)) continue;
+    if (state.planets.length > 1 && nearestPlanet(it) !== fp) continue;
+    const pos = new THREE.Vector3(it.x, it.y, it.z), dir = pos.clone().sub(state.center), dist = dir.length();
+    if (!dist || dist > fp.rMax * 1.5) continue;
+    let id = String(it.id); while (seen.has(id)) id += '+'; seen.add(id);
+    dir.normalize();
+    const name = kind === 'nest' ? `Bug nest ${it.id}` : (it.tag ? `[${it.tag}] ` : '') + (String(it.name || '').trim() || 'Station');
+    const above = dist - realR(heightAt(dir));
+    out.push({ id, dir, alt: above > 60 ? above : 0, text: name, color: PIN[kind].color(it), sub: Number.isFinite(it.days) ? `standing ${plural(it.days, 'day')}` : '', gps: () => pos });
+  }
+  setPins(kind, out);
+}
+function showLayer(kind, on) { state.show[kind] = on; $('show-' + kind).checked = on; }
 
 // ---------- live feed ----------
 function nearestPlanet(pl) {
@@ -359,7 +486,11 @@ async function applyFeed(data) {
     state.center.copy(newCenter); state.centerKnown = true;
     if (changed) {
       if (fp.gen !== state.gen || !state.meta) await loadPlanet(fp.gen, fp);
-      else { state.rMin = fp.rMin; state.rMax = fp.rMax; for (const m of state.meshes) if (m.geometry.userData.dirs) shapeFace(m.geometry); updateZoomLimit(); }
+      else {
+        state.rMin = fp.rMin; state.rMax = fp.rMax;
+        for (const m of state.meshes) if (m.geometry.userData.dirs) shapeFace(m.geometry);
+        updateZoomLimit(); for (const p of state.pins.values()) placePin(p);
+      }
     }
   }
   const players = Array.isArray(data.players) ? data.players : [];
@@ -372,6 +503,8 @@ async function applyFeed(data) {
   removeMissing();
   placeAllMarkers(false);
   renderList();
+  feedPins('station', data.stations, fp);
+  feedPins('nest', data.nests, fp);
 }
 function setStatus(kind, text) { const s = $('status'); s.className = 'status ' + kind; s.textContent = text; }
 function renderStatus() {
@@ -399,15 +532,31 @@ canvas.addEventListener('pointerup', (e) => {
   if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(ndc, camera);
+  const pin = pinAt(e.clientX, e.clientY);
+  if (pin) { showGps(pin.text, pin.gps()); return; }
   const hit = ray.intersectObjects(state.meshes, false)[0];
   if (!hit) { $('gps').hidden = true; return; }
   const dir = hit.point.clone().normalize();
-  const w = dir.multiplyScalar(realR(heightAt(dir))).add(state.center);
-  const gps = `GPS:Map pin:${w.x.toFixed(2)}:${w.y.toFixed(2)}:${w.z.toFixed(2)}:`;
-  $('gps-text').textContent = state.centerKnown ? gps : 'GPS works once the live feed is on';
+  showGps('', dir.multiplyScalar(realR(heightAt(dir))).add(state.center));
+});
+// The marker under the pointer, nearest first. Markers behind the planet don't count.
+function pinAt(x, y) {
+  const v = new THREE.Vector3(); let best = null, bd = 18;
+  for (const p of state.pins.values()) {
+    if (!p.g.visible || p.hidden) continue;
+    v.copy(p.g.position).project(camera);
+    const d = Math.hypot((v.x + 1) / 2 * innerWidth - x, (1 - v.y) / 2 * innerHeight - y);
+    if (d < bd) { bd = d; best = p; }
+  }
+  return best;
+}
+function showGps(name, w) {
+  $('gps-name').textContent = name || 'Clicked spot';
+  const safe = (name || 'Map pin').replace(/[:\n]/g, ' ');
+  $('gps-text').textContent = state.centerKnown ? `GPS:${safe}:${w.x.toFixed(2)}:${w.y.toFixed(2)}:${w.z.toFixed(2)}:` : 'GPS works once the live feed is on';
   $('gps-copy').hidden = !state.centerKnown;
   $('gps').hidden = false;
-});
+}
 $('gps-copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('gps-text').textContent); $('gps-copy').textContent = 'Copied'; setTimeout(() => ($('gps-copy').textContent = 'Copy GPS'), 1500); } catch {}
 });
@@ -419,7 +568,9 @@ $('exag').addEventListener('input', (e) => {
   state.exag = Number(e.target.value); $('exag-out').textContent = state.exag + '×';
   for (const m of state.meshes) if (m.geometry.userData.dirs) shapeFace(m.geometry);
   updateZoomLimit(); placeAllMarkers(true);
+  for (const p of state.pins.values()) placePin(p);
 });
+for (const kind of Object.keys(state.show)) $('show-' + kind).addEventListener('change', (e) => showLayer(kind, e.target.checked));
 $('labels').addEventListener('change', (e) => { state.labels = e.target.checked; });
 $('planet').addEventListener('change', async (e) => {
   const fp = state.planets[Number(e.target.value)]; if (!fp) return;
@@ -450,10 +601,29 @@ function frame(now) {
     const lift = p.holder.position.distanceTo(camera.position) * 0.006;
     p.holder.position.addScaledVector(up, lift);
     p.label.visible = state.labels;
+    p.g.visible = state.show.players;
     const groundPt = up.clone().multiplyScalar(surfaceDisp(up));
     const pts = p.line.geometry.attributes.position;
     pts.setXYZ(0, groundPt.x, groundPt.y, groundPt.z); pts.setXYZ(1, p.holder.position.x, p.holder.position.y, p.holder.position.z); pts.needsUpdate = true;
     p.line.visible = (p.alt || 0) > 30;
+  }
+  const top = dispR(state.rMax || 60000);
+  for (const p of state.pins.values()) {
+    p.g.visible = state.show[p.kind];
+    if (!p.g.visible) continue;
+    const d = p.base.distanceTo(camera.position);
+    p.g.position.copy(p.base).addScaledVector(p.dir, d * 0.006);
+    // Behind the horizon: the planet hides it, so don't draw a name or take clicks.
+    p.hidden = p.base.dot(camera.position) < p.base.lengthSq() * 0.995;
+    p.icon.visible = !p.hidden;
+    const named = state.labels && !p.hidden && d < top * PIN[p.kind].labelFrom - top;
+    if (named && !p.label) {
+      const { t, aspect } = labelTexture(p.text, p.color);
+      p.label = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, sizeAttenuation: false, depthTest: false }));
+      p.label.renderOrder = PIN[p.kind].order + 1;
+      p.label.center.set(0.5, p.kind === 'landmark' ? 1.6 : -0.55); // landmark names sit below, so a base on top of one stays readable p.aspect = aspect; p.g.add(p.label); sizePin(p);
+    }
+    if (p.label) p.label.visible = named;
   }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -466,7 +636,7 @@ function frame(now) {
   if (innerWidth < 700) { $('panel').classList.add('closed'); $('toggle').setAttribute('aria-expanded', 'false'); }
   await loadPlanet(state.cfg.defaultPlanet, null);
   setStatus('down', 'Connecting to the server feed…');
-  renderList();
+  renderList(); renderPinList('station'); renderPinList('nest');
   requestAnimationFrame(frame);
   await poll();
   setInterval(poll, Math.max(2, state.cfg.pollSeconds) * 1000);

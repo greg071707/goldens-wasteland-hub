@@ -1,7 +1,9 @@
 {
   "name": "GW Wasteland (Season 4)",
-  "hillMin": -0.0166667,
-  "hillMax": 0.0233333,
-  "defaultRadius": 60000,
-  "atmosphere": "#e0a868"
+  "version": "1.5.2",
+  "hillMin": -0.03,
+  "hillMax": 0.06166666666666667,
+  "defaultRadius": 60000.0,
+  "atmosphere": "#e0a868",
+  "tex2k": true
 }
